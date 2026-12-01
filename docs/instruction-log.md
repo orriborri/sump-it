@@ -148,3 +148,36 @@ can never be hard-deleted by accident.
 **ADR:** none - this is a data-preservation fix, not an architecture decision.
 The soft-delete pattern is already established by `coffee_beans`; applying it
 to grinders is a consistent extension of existing policy.
+
+## 2026-11-18 — Brew transaction grinder-range TOCTOU fix
+
+**Source:** [Issue #168](https://github.com/orriborri/sump-it/issues/168).
+
+**Request:** `log_brew` loaded the grinder BEFORE beginning the transaction.
+A concurrent `UPDATE grinders SET max_setting = ...` arriving between the
+pre-transaction grinder read and the session INSERT could produce a session
+whose grind setting no longer satisfies the grinder's current range.
+
+**Decision:** Begin the transaction FIRST, then lock both the bean and the
+grinder `FOR UPDATE` INSIDE the same transaction before any validation. Lock
+order is bean then grinder (consistent ordering prevents deadlocks). Validation
+uses the row that is current and held at commit time, closing the TOCTOU window.
+
+**Implementation:**
+- `backend/src/services/sessions.rs`: `log_brew` now begins the transaction
+  before any reads. After locking the bean `FOR UPDATE`, it locks the grinder
+  `FOR UPDATE` inside the same transaction using the full column list (including
+  `is_active`) to match `Grinder`'s `FromRow` mapping. The `is_active = true`
+  filter enforces that retired grinders (issue #165) cannot back new brews.
+  Validation, session build, sufficiency check, insert, and decrement follow in
+  the same transaction. The private `get_grinder` helper (which was only called
+  by `log_brew`) is removed; grinder HTTP GET routes use `GrinderService`. The
+  doc comment describes the new locking policy referencing ticket #168.
+- `backend/tests/session_grinder_toctou_db.rs`: new `#[ignore]`d DB integration
+  test. Verifies that after narrowing a grinder's range from 10-30 to 10-20, a
+  request with grind_setting=25 that previously succeeded now fails with
+  `SaveError::Recipe`. Also verifies that a retired grinder cannot back a new
+  brew (`SaveError::GrinderNotFound`).
+
+**ADR:** none - this is a concurrency correctness fix within the existing
+transactional pattern. No new architectural pattern is introduced.
