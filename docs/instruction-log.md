@@ -117,3 +117,34 @@ Grid API without changing responsive breakpoints or the brewing workflow.
 **Integration:** Keep the installed Material UI version and the lockfile from
 `main`. Use `Grid2` sizing with the same column spans and breakpoints. Keep the
 rating field's layout wrapper at the call site to address JSX nesting feedback.
+
+## 2026-11-18 — Grinder soft-delete to protect session history
+
+**Source:** [Issue #165](https://github.com/orriborri/sump-it/issues/165).
+
+**Request:** Deleting a grinder cascade-deletes all historical brewing sessions
+that referenced it, destroying bean inventory history along with them.
+
+**Decision:** Retire grinders with a soft-delete (`is_active = false`) mirroring
+the existing `coffee_beans` policy. The grinder row is preserved, so all
+historical sessions and bean inventory adjustments remain intact. The FK on
+`brewing_sessions.grinder_id` is changed from `ON DELETE CASCADE` to
+`ON DELETE RESTRICT` as defense-in-depth, so a grinder with active sessions
+can never be hard-deleted by accident.
+
+**Implementation:**
+- `backend/migrations/0004_grinder_soft_delete_restrict_fk.sql`: adds `is_active`
+  column to `grinders` (default true), adds `idx_grinders_active` index, and
+  replaces the CASCADE FK with RESTRICT.
+- `backend/src/models/mod.rs`: adds `is_active: bool` field to `Grinder` struct.
+- `backend/src/services/grinders.rs`: `delete_grinder` becomes a soft-delete
+  (`UPDATE is_active = false`); `list_grinders` and `get_grinder` filter
+  `WHERE is_active = true`.
+- `frontend/lib/generated/Grinder.ts`: adds `isActive: boolean` to the
+  generated TypeScript type.
+- `backend/tests/grinder_session_history_db.rs`: DB integration test that pins
+  the invariant: retiring a grinder does not cascade-delete its sessions.
+
+**ADR:** none - this is a data-preservation fix, not an architecture decision.
+The soft-delete pattern is already established by `coffee_beans`; applying it
+to grinders is a consistent extension of existing policy.
