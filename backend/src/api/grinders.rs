@@ -86,7 +86,9 @@ async fn get_grinder(State(state): State<AppState>, Path(id): Path<Uuid>) -> imp
         Ok(Some(grinder)) => Json(grinder).into_response(),
         Ok(None) => (
             StatusCode::NOT_FOUND,
-            Json(ErrorResponse::new("Grinder not found".to_string())),
+            Json(ErrorResponse::new(
+                "Grinder not found or inactive".to_string(),
+            )),
         )
             .into_response(),
         Err(e) => (
@@ -109,7 +111,9 @@ async fn update_grinder(
         Ok(Some(grinder)) => Json(grinder).into_response(),
         Ok(None) => (
             StatusCode::NOT_FOUND,
-            Json(ErrorResponse::new("Grinder not found".to_string())),
+            Json(ErrorResponse::new(
+                "Grinder not found or inactive".to_string(),
+            )),
         )
             .into_response(),
         Err(e) => write_error_response(e, "Failed to update grinder"),
