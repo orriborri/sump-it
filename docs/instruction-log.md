@@ -117,3 +117,67 @@ Grid API without changing responsive breakpoints or the brewing workflow.
 **Integration:** Keep the installed Material UI version and the lockfile from
 `main`. Use `Grid2` sizing with the same column spans and breakpoints. Keep the
 rating field's layout wrapper at the call site to address JSX nesting feedback.
+
+## 2026-11-18 — Grinder soft-delete to protect session history
+
+**Source:** [Issue #165](https://github.com/orriborri/sump-it/issues/165).
+
+**Request:** Deleting a grinder cascade-deletes all historical brewing sessions
+that referenced it, destroying bean inventory history along with them.
+
+**Decision:** Retire grinders with a soft-delete (`is_active = false`) mirroring
+the existing `coffee_beans` policy. The grinder row is preserved, so all
+historical sessions and bean inventory adjustments remain intact. The FK on
+`brewing_sessions.grinder_id` is changed from `ON DELETE CASCADE` to
+`ON DELETE RESTRICT` as defense-in-depth, so a grinder with active sessions
+can never be hard-deleted by accident.
+
+**Implementation:**
+- `backend/migrations/0004_grinder_soft_delete_restrict_fk.sql`: adds `is_active`
+  column to `grinders` (default true), adds `idx_grinders_active` index, and
+  replaces the CASCADE FK with RESTRICT.
+- `backend/src/models/mod.rs`: adds `is_active: bool` field to `Grinder` struct.
+- `backend/src/services/grinders.rs`: `delete_grinder` becomes a soft-delete
+  (`UPDATE is_active = false`); `list_grinders` and `get_grinder` filter
+  `WHERE is_active = true`.
+- `frontend/lib/generated/Grinder.ts`: adds `isActive: boolean` to the
+  generated TypeScript type.
+- `backend/tests/grinder_session_history_db.rs`: DB integration test that pins
+  the invariant: retiring a grinder does not cascade-delete its sessions.
+
+**ADR:** none - this is a data-preservation fix, not an architecture decision.
+The soft-delete pattern is already established by `coffee_beans`; applying it
+to grinders is a consistent extension of existing policy.
+
+## 2026-11-18 — Brew transaction grinder-range TOCTOU fix
+
+**Source:** [Issue #168](https://github.com/orriborri/sump-it/issues/168).
+
+**Request:** `log_brew` loaded the grinder BEFORE beginning the transaction.
+A concurrent `UPDATE grinders SET max_setting = ...` arriving between the
+pre-transaction grinder read and the session INSERT could produce a session
+whose grind setting no longer satisfies the grinder's current range.
+
+**Decision:** Begin the transaction FIRST, then lock both the bean and the
+grinder `FOR UPDATE` INSIDE the same transaction before any validation. Lock
+order is bean then grinder (consistent ordering prevents deadlocks). Validation
+uses the row that is current and held at commit time, closing the TOCTOU window.
+
+**Implementation:**
+- `backend/src/services/sessions.rs`: `log_brew` now begins the transaction
+  before any reads. After locking the bean `FOR UPDATE`, it locks the grinder
+  `FOR UPDATE` inside the same transaction using the full column list (including
+  `is_active`) to match `Grinder`'s `FromRow` mapping. The `is_active = true`
+  filter enforces that retired grinders (issue #165) cannot back new brews.
+  Validation, session build, sufficiency check, insert, and decrement follow in
+  the same transaction. The private `get_grinder` helper (which was only called
+  by `log_brew`) is removed; grinder HTTP GET routes use `GrinderService`. The
+  doc comment describes the new locking policy referencing ticket #168.
+- `backend/tests/session_grinder_toctou_db.rs`: new `#[ignore]`d DB integration
+  test. Verifies that after narrowing a grinder's range from 10-30 to 10-20, a
+  request with grind_setting=25 that previously succeeded now fails with
+  `SaveError::Recipe`. Also verifies that a retired grinder cannot back a new
+  brew (`SaveError::GrinderNotFound`).
+
+**ADR:** none - this is a concurrency correctness fix within the existing
+transactional pattern. No new architectural pattern is introduced.
