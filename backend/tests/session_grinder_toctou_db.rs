@@ -94,7 +94,7 @@ async fn cleanup(pool: &PgPool, bean_id: Uuid, grinder_id: Uuid) {
         .bind(bean_id)
         .execute(pool)
         .await
-        .ok();
+        .expect("delete brewing_sessions before grinder (FK RESTRICT)");
     sqlx::query("DELETE FROM coffee_beans WHERE id = $1")
         .bind(bean_id)
         .execute(pool)

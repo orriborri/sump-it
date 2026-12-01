@@ -757,8 +757,9 @@ async fn every_handler_maps_db_errors_to_500() {
     let (status, _) = send(&pool, "GET", "/sessions", None).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 
-    // Session create -> `log_brew` fails on the FIRST query (`get_grinder`),
-    // which maps to `SaveError::Database` -> 500 via `save_error_response`.
+    // Session create -> `log_brew` fails on `begin_tx` or the bean-lock query
+    // (all tables are dropped), which maps to `SaveError::Database` -> 500
+    // via `save_error_response`.
     let (status, body) = send(&pool, "POST", "/sessions", Some(espresso_body(id, id))).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert!(
@@ -778,8 +779,8 @@ async fn every_handler_maps_db_errors_to_500() {
 #[ignore = "requires a live Postgres (DATABASE_URL); run with --ignored"]
 async fn log_brew_internal_query_failures_map_to_database_error() {
     // (1) Lock-bean failure: grinder exists, `coffee_beans` is gone. The
-    //     `get_grinder` load succeeds and the transaction begins, then the
-    //     `SELECT ... FOR UPDATE` on `coffee_beans` fails.
+    //     transaction begins first, then the `SELECT ... FOR UPDATE` on
+    //     `coffee_beans` fails.
     {
         let Some(pool) = setup_pool().await else {
             return;
