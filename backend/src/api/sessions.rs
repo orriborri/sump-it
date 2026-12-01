@@ -107,7 +107,9 @@ fn save_error_response(err: SaveError) -> axum::response::Response {
             .into_response(),
         SaveError::GrinderNotFound => (
             StatusCode::NOT_FOUND,
-            Json(ErrorResponse::new("Grinder not found".to_string())),
+            Json(ErrorResponse::new(
+                "Grinder not found or inactive".to_string(),
+            )),
         )
             .into_response(),
         SaveError::Database(e) => (
