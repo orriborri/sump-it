@@ -20,7 +20,7 @@ describe('BeansPage', () => {
     render(<BeansPage />);
 
     expect(
-      screen.getByRole('heading', { name: 'Coffee Bean Inventory' })
+      screen.getByRole('heading', { name: 'Beans' })
     ).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByText('network disabled in test')).toBeInTheDocument()

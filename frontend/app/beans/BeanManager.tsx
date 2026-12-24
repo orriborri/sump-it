@@ -23,13 +23,16 @@ import {
   List,
   ListItem,
   ListItemText,
+  Paper,
   Stack,
   TextField,
   Typography,
 } from '@mui/material';
 
 import { coffeeBrewerClient } from '@/lib/trpc/client';
-import type { BeanUsageRecord, CoffeeBean } from '@/lib/api/types';
+import type { ActiveBean, BeanUsageRecord, CoffeeBean } from '@/lib/api/types';
+import { brewAgainHref, brewsLeftLabel, describeAmounts } from '@/lib/brew/recipe';
+import { methodLabel } from '@/lib/sessions/history';
 import {
   beanToForm,
   emptyBeanForm,
@@ -56,7 +59,7 @@ export interface BeanManagerProps {
 /** Props for {@link BeanListItem}. */
 interface BeanListItemProps {
   /** The bean this row represents. */
-  bean: CoffeeBean;
+  bean: ActiveBean;
   /** Clock accessor used to compute freshness. */
   now: () => Date;
   /** Starts editing the given bean. */
@@ -67,59 +70,52 @@ interface BeanListItemProps {
   onDelete: (bean: CoffeeBean) => void;
 }
 
-/**
- * A single bean row: name with a Fresh/Aged chip and origin/remaining summary,
- * plus Edit / History / Delete actions.
- */
-const BeanListItem: React.FC<BeanListItemProps> = ({
-  bean,
-  now,
-  onEdit,
-  onViewUsage,
-  onDelete,
-}) => (
-  <ListItem
-    divider
-    secondaryAction={
-      <Stack direction="row" spacing={1}>
-        <Button size="small" onClick={() => onEdit(bean)}>
-          Edit
-        </Button>
-        <Button size="small" onClick={() => onViewUsage(bean)}>
-          History
-        </Button>
-        <Button
-          size="small"
-          color="error"
-          onClick={() => onDelete(bean)}
-        >
-          Delete
-        </Button>
-      </Stack>
-    }
-  >
-    <ListItemText
-      primary={
+/** A bean with what is left, how it was last brewed, and a way to brew it. */
+const BeanListItem: React.FC<BeanListItemProps> = ({ bean, now, onEdit, onViewUsage, onDelete }) => {
+  const fresh = isFresh(bean.roastDate, now());
+  return (
+    <ListItem disableGutters>
+      <Paper component="article" aria-label={bean.name} sx={{ p: 2, width: '100%' }}>
         <Stack direction="row" spacing={1} alignItems="center">
-          <span>{bean.name}</span>
-          <Chip
-            size="small"
-            label={isFresh(bean.roastDate, now()) ? 'Fresh' : 'Aged'}
-            color={isFresh(bean.roastDate, now()) ? 'success' : 'default'}
-          />
+          <Typography variant="h6" component="h2">
+            {bean.name}
+          </Typography>
+          <Chip size="small" label={fresh ? 'Fresh' : 'Aged'} color={fresh ? 'success' : 'default'} />
         </Stack>
-      }
-      secondary={`${bean.origin} • ${formatRemaining(bean.remainingGrams)}`}
-    />
-  </ListItem>
-);
+        <Typography variant="body2" color="text.secondary">
+          {[bean.origin, formatRemaining(bean.remainingGrams), brewsLeftLabel(bean)].filter(Boolean).join(' • ')}
+        </Typography>
+        {bean.lastBrew && (
+          <Typography variant="body2" sx={{ mt: 1 }}>
+            Last: {methodLabel(bean.lastBrew.brewingMethod)} · {describeAmounts(bean.lastBrew)}
+            {bean.lastBrew.rating !== null && ` · rated ${bean.lastBrew.rating.toFixed(1)}`}
+          </Typography>
+        )}
+        <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1} sx={{ mt: 1.5 }}>
+          <Button
+            variant="contained"
+            href={bean.lastBrew ? brewAgainHref(bean.lastBrew) : `/brew?beanId=${bean.id}`}
+            sx={{ minHeight: 48 }}
+          >
+            Brew this
+          </Button>
+          <Button onClick={() => onViewUsage(bean)}>History</Button>
+          <Button onClick={() => onEdit(bean)}>Edit</Button>
+          <Button color="error" onClick={() => onDelete(bean)}>
+            Delete
+          </Button>
+        </Stack>
+      </Paper>
+    </ListItem>
+  );
+};
 
 /** Props for {@link BeanList}. */
 interface BeanListProps {
   /** Whether the bean list is still loading. */
   loading: boolean;
   /** The active beans to display. */
-  beans: CoffeeBean[];
+  beans: ActiveBean[];
   /** Clock accessor used to compute freshness. */
   now: () => Date;
   /** Starts editing the given bean. */
@@ -155,7 +151,7 @@ const BeanList: React.FC<BeanListProps> = ({
   if (beans.length === 0) {
     return (
       <Stack spacing={2} alignItems="flex-start">
-        <Alert severity="info">No active beans. Add your first bag.</Alert>
+        <Alert severity="info">No beans yet. Add your first bag.</Alert>
         <Button aria-label="Add bean from empty state" variant="contained" onClick={onAdd}>
           Add Bean
         </Button>
@@ -341,7 +337,7 @@ export function BeanManager({
   client = coffeeBrewerClient.beans,
   now = () => new Date(),
 }: BeanManagerProps) {
-  const [beans, setBeans] = useState<CoffeeBean[]>([]);
+  const [beans, setBeans] = useState<ActiveBean[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -464,15 +460,15 @@ export function BeanManager({
   };
 
   return (
-    <Box sx={{ p: 4 }}>
+    <Box sx={{ py: 3 }}>
       <Stack
         direction="row"
         justifyContent="space-between"
         alignItems="center"
         sx={{ mb: 3 }}
       >
-        <Typography variant="h4" sx={{ color: '#8B4513', fontWeight: 600 }}>
-          Coffee Bean Inventory
+        <Typography variant="h4" component="h1" color="primary" fontWeight={600}>
+          Beans
         </Typography>
         <Button variant="contained" onClick={openAdd}>
           Add Bean

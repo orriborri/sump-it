@@ -27,6 +27,13 @@
   - Coffee dose, water weight, temperature, and brew time must fall within the selected method's accepted ranges
   - Grind setting must be within grinder's range
 
+### Brew in progress
+- **Definition**: A brewing session that has been started but whose result is not recorded yet
+- **Business Rules**:
+  - Starting a brew takes its coffee from the bean; recording the result does not
+  - Cancelling or discarding it deletes the session and returns the coffee
+  - The result (time, temperature, ratings, notes) can be revised later; the recipe cannot
+
 ### Brewing Method
 - **Definition**: Technique used to brew coffee
 - **Values**: V60, Chemex, French Press, AeroPress, Espresso, Moka, ColdBrew, Other
@@ -49,6 +56,8 @@
 - Insufficient quantity prevents brewing
 
 ### Session Filtering
+- Filter by bean
+- Filter by when it was brewed
 - Filter by bean origin
 - Filter by roast date range
 - Filter by grinder type

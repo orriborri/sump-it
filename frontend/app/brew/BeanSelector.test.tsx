@@ -2,70 +2,23 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import type { BrewFormData } from '@/lib/brew/recipe';
+import { emptyBrewForm, type BrewFormData } from '@/lib/brew/recipe';
 import { BREWING_METHODS } from '@/lib/brewing-methods';
+import { makeBean, makeGrinder, makeSession } from '@/test/fixtures';
 
 import { BeanSelector } from './BeanSelector';
 
-interface Bean {
-  id: string;
-  name: string;
-  origin: string;
-  roastDate: string;
-  remainingGrams?: number | null;
-  isFresh?: boolean;
-}
-
-interface Grinder {
-  id: string;
-  brand: string;
-  model: string;
-  grinderType: string;
-  minSetting: number;
-  maxSetting: number;
-}
-
-function bean(overrides: Partial<Bean> = {}): Bean {
-  return {
-    id: 'bean-1',
-    name: 'Ethiopia Yirgacheffe',
-    origin: 'Ethiopia',
-    roastDate: '2026-06-01',
-    remainingGrams: 250,
-    isFresh: true,
-    ...overrides,
-  };
-}
-
-function grinder(overrides: Partial<Grinder> = {}): Grinder {
-  return {
-    id: 'grinder-1',
-    brand: 'Comandante',
-    model: 'C40',
-    grinderType: 'BurrConical',
-    minSetting: 0,
-    maxSetting: 40,
-    ...overrides,
-  };
-}
-
 function setup(
   props: Partial<Parameters<typeof BeanSelector>[0]> = {},
-  formOverrides: Partial<Pick<BrewFormData, 'beanId' | 'grinderId' | 'brewingMethod'>> = {}
+  formOverrides: Partial<BrewFormData> = {}
 ) {
   const updateFormData = vi.fn();
-  const formData: Pick<BrewFormData, 'beanId' | 'grinderId' | 'brewingMethod'> = {
-    beanId: '',
-    grinderId: '',
-    brewingMethod: '',
-    ...formOverrides,
-  };
   render(
     <BeanSelector
-      formData={formData}
+      formData={{ ...emptyBrewForm(), ...formOverrides }}
       updateFormData={updateFormData}
-      beans={[bean()]}
-      grinders={[grinder()]}
+      beans={[makeBean()]}
+      grinders={[makeGrinder()]}
       isLoading={false}
       {...props}
     />
@@ -73,62 +26,66 @@ function setup(
   return { updateFormData };
 }
 
+const today = new Date().toISOString().slice(0, 10);
+
 describe('BeanSelector', () => {
   it('renders a spinner while loading', () => {
     setup({ isLoading: true });
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
   });
 
-  it('warns when there are no beans or grinders', () => {
+  it('links to adding beans and grinders when there are none', () => {
     setup({ beans: [], grinders: [] });
-    expect(screen.getByText('No coffee beans found. Please add beans first.')).toBeInTheDocument();
-    expect(screen.getByText('No grinders found. Please add a grinder first.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add your first bag' })).toHaveAttribute('href', '/beans');
+    expect(screen.getByRole('link', { name: 'Add your grinder' })).toHaveAttribute('href', '/grinders');
   });
 
-  it('selects a bean and shows its chips', async () => {
+  it('shows what is left in each bag before one is chosen', async () => {
     const user = userEvent.setup();
-    const { updateFormData } = setup();
+    const { updateFormData } = setup({
+      beans: [
+        makeBean({ remainingGrams: 14, lastBrew: makeSession({ coffeeGrams: 20 }) }),
+        makeBean({ id: 'bean-2', name: 'House', remainingGrams: null }),
+      ],
+    });
     await user.click(screen.getByLabelText('Coffee Bean'));
-    await user.click(within(screen.getByRole('listbox')).getByText('Ethiopia Yirgacheffe'));
+    const list = within(screen.getByRole('listbox'));
+    expect(list.getByText(/14 g left • 0 brews left/)).toBeInTheDocument();
+    expect(list.getAllByText(/left/)).toHaveLength(1);
+    await user.click(list.getByText('Yirgacheffe'));
     expect(updateFormData).toHaveBeenCalledWith({ beanId: 'bean-1' });
   });
 
-  it('shows fresh/remaining chips and a summary for a selected bean', () => {
-    setup({}, { beanId: 'bean-1' });
-    expect(screen.getByText('Fresh beans')).toBeInTheDocument();
-    expect(screen.getByText('250g remaining')).toBeInTheDocument();
-    expect(screen.getByText(/Ethiopia Yirgacheffe \(Ethiopia\)/)).toBeInTheDocument();
-  });
-
-  it('shows an empty-bag chip when a selected bean has zero remaining', () => {
-    setup({ beans: [bean({ remainingGrams: 0 })] }, { beanId: 'bean-1' });
-    // remainingGrams is 0 (not null), so the "0g remaining" chip renders with
-    // the error color branch.
-    expect(screen.getByText('0g remaining')).toBeInTheDocument();
-  });
-
-  it('marks an aged bean and hides remaining when not tracked', () => {
+  it('shows freshness and brews left for the chosen bean', () => {
     setup(
-      { beans: [bean({ isFresh: false, remainingGrams: null })] },
+      { beans: [makeBean({ roastDate: today, remainingGrams: 60, lastBrew: makeSession() })] },
+      { beanId: 'bean-1' }
+    );
+    expect(screen.getByText('Fresh beans')).toBeInTheDocument();
+    expect(screen.getByText('3 brews left')).toBeInTheDocument();
+  });
+
+  it('marks an old bag, and one too small for another brew', () => {
+    setup(
+      { beans: [makeBean({ roastDate: '2020-01-01', remainingGrams: 5, lastBrew: makeSession() })] },
       { beanId: 'bean-1' }
     );
     expect(screen.getByText('Aged beans')).toBeInTheDocument();
-    expect(screen.queryByText(/remaining/)).not.toBeInTheDocument();
+    expect(screen.getByText('0 brews left')).toBeInTheDocument();
   });
 
-  it('selects a grinder and shows its chips', async () => {
+  it('shows no count for a bean that was never brewed', () => {
+    setup({}, { beanId: 'bean-1' });
+    expect(screen.queryByText(/brews? left/)).not.toBeInTheDocument();
+  });
+
+  it('selects a grinder and links to managing them', async () => {
     const user = userEvent.setup();
     const { updateFormData } = setup();
+    expect(screen.getByRole('link', { name: 'Manage grinders' })).toHaveAttribute('href', '/grinders');
     await user.click(screen.getByLabelText('Grinder'));
     await user.click(within(screen.getByRole('listbox')).getByText('Comandante C40'));
     expect(updateFormData).toHaveBeenCalledWith({ grinderId: 'grinder-1' });
-  });
-
-  it('shows the grinder summary and setting chips when selected', () => {
-    setup({}, { grinderId: 'grinder-1' });
-    expect(screen.getByText('Settings: 0-40')).toBeInTheDocument();
-    // The grinder name appears both in the dropdown value and the summary.
-    expect(screen.getAllByText(/Comandante C40/).length).toBeGreaterThan(0);
   });
 
   it.each(BREWING_METHODS)('selects $label using its contract value', async ({ value, label }) => {
@@ -137,10 +94,5 @@ describe('BeanSelector', () => {
     await user.click(screen.getByLabelText('Brewing Method'));
     await user.click(within(screen.getByRole('listbox')).getByText(label));
     expect(updateFormData).toHaveBeenCalledWith({ brewingMethod: value });
-  });
-
-  it('shows the method in the summary when chosen', () => {
-    setup({}, { brewingMethod: 'Espresso' });
-    expect(screen.getByText(/Method:/)).toBeInTheDocument();
   });
 });

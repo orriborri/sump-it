@@ -1,22 +1,31 @@
 import { describe, expect, it } from 'vitest';
 
+import { makeBean, makeGrinder, makeMethods, makeSession } from '@/test/fixtures';
 import {
-  areParametersComplete,
+  brewAgainHref,
   BREWING_METHODS,
+  brewsLeft,
+  brewsLeftLabel,
+  changesSince,
   clampGrindSetting,
+  describeAmounts,
   emptyBrewForm,
+  equipmentIssues,
+  formToResultRequest,
   formToSessionRequest,
-  isEquipmentComplete,
+  grindFor,
   liveCoffeeRatio,
+  newestBrew,
+  parameterIssues,
   parseBrewingMethod,
   parseNumber,
   parseOptionalNumber,
-  RATING_MAX,
-  RATING_MIN,
-  RATING_STEP,
+  ratioChoices,
+  recipeFromQuery,
+  recipeOf,
   toFriendlyError,
   UNREACHABLE_MESSAGE,
-  validateRating,
+  withCoffee,
   type BrewFormData,
 } from './recipe';
 
@@ -25,12 +34,6 @@ function form(overrides: Partial<BrewFormData> = {}): BrewFormData {
 }
 
 describe('constants', () => {
-  it('exposes the backend rating band and step', () => {
-    expect(RATING_MIN).toBe(1.0);
-    expect(RATING_MAX).toBe(10.0);
-    expect(RATING_STEP).toBe(0.5);
-  });
-
   it('lists the eight brewing methods in order', () => {
     expect(BREWING_METHODS.map((m) => m.value)).toEqual([
       'V60',
@@ -55,27 +58,6 @@ describe('emptyBrewForm', () => {
       waterGrams: 320,
       grindSetting: 20,
     });
-  });
-});
-
-describe('isEquipmentComplete', () => {
-  it('is false until bean, grinder and method are all chosen', () => {
-    expect(isEquipmentComplete(form())).toBe(false);
-    expect(isEquipmentComplete(form({ beanId: 'b' }))).toBe(false);
-    expect(isEquipmentComplete(form({ beanId: 'b', grinderId: 'g' }))).toBe(false);
-    expect(
-      isEquipmentComplete(form({ beanId: 'b', grinderId: 'g', brewingMethod: 'V60' }))
-    ).toBe(true);
-  });
-});
-
-describe('areParametersComplete', () => {
-  it('requires positive coffee and water and a non-negative grind', () => {
-    expect(areParametersComplete(form())).toBe(true);
-    expect(areParametersComplete(form({ coffeeGrams: 0 }))).toBe(false);
-    expect(areParametersComplete(form({ waterGrams: 0 }))).toBe(false);
-    expect(areParametersComplete(form({ grindSetting: -1 }))).toBe(false);
-    expect(areParametersComplete(form({ grindSetting: 0 }))).toBe(true);
   });
 });
 
@@ -110,27 +92,6 @@ describe('clampGrindSetting', () => {
     expect(clampGrindSetting(18, grinder)).toBe(18);
     expect(clampGrindSetting(5, grinder)).toBe(5);
     expect(clampGrindSetting(30, grinder)).toBe(30);
-  });
-});
-
-describe('validateRating', () => {
-  it('accepts an absent rating', () => {
-    expect(validateRating()).toBeNull();
-  });
-
-  it('accepts in-band 0.5-step ratings', () => {
-    expect(validateRating(1.0)).toBeNull();
-    expect(validateRating(7.5)).toBeNull();
-    expect(validateRating(10.0)).toBeNull();
-  });
-
-  it('rejects out-of-band ratings', () => {
-    expect(validateRating(0.5)).toBe('Rating must be between 1.0 and 10.0');
-    expect(validateRating(10.5)).toBe('Rating must be between 1.0 and 10.0');
-  });
-
-  it('rejects ratings that are not on a 0.5 step', () => {
-    expect(validateRating(7.3)).toBe('Rating must be in 0.5 steps');
   });
 });
 
@@ -177,63 +138,6 @@ describe('parseOptionalNumber', () => {
   });
 });
 
-describe('formToSessionRequest', () => {
-  it('rejects a form without a selected brewing method', () => {
-    expect(() => formToSessionRequest(form())).toThrow('Choose a brewing method');
-  });
-
-  it('maps numeric fields and collapses empty optionals to null', () => {
-    const request = formToSessionRequest(
-      form({
-        beanId: 'bean-1',
-        grinderId: 'grinder-1',
-        brewingMethod: 'Espresso',
-        coffeeGrams: 18,
-        waterGrams: 36,
-        grindSetting: 12,
-      })
-    );
-    expect(request).toEqual({
-      beanId: 'bean-1',
-      grinderId: 'grinder-1',
-      brewingMethod: 'Espresso',
-      grindSetting: 12,
-      waterTempCelsius: null,
-      brewTimeSeconds: null,
-      coffeeGrams: 18,
-      waterGrams: 36,
-      rating: null,
-      tastingNotes: null,
-      feedback: null,
-      suggestions: null,
-      isTemplate: false,
-    });
-  });
-
-  it('preserves provided optionals and trims text', () => {
-    const request = formToSessionRequest(
-      form({
-        beanId: 'bean-1',
-        grinderId: 'grinder-1',
-        brewingMethod: 'V60',
-        waterTempCelsius: 93,
-        brewTimeSeconds: 180,
-        rating: 8.5,
-        tastingNotes: '  Floral  ',
-        feedback: ' Balanced ',
-        suggestions: '   ',
-      })
-    );
-    expect(request.waterTempCelsius).toBe(93);
-    expect(request.brewTimeSeconds).toBe(180);
-    expect(request.rating).toBe(8.5);
-    expect(request.tastingNotes).toBe('Floral');
-    expect(request.feedback).toBe('Balanced');
-    // Whitespace-only suggestions collapse to null.
-    expect(request.suggestions).toBeNull();
-  });
-});
-
 describe('parseBrewingMethod', () => {
   it.each(BREWING_METHODS)('preserves $value through parsing and request creation', ({ value }) => {
     const brewingMethod = parseBrewingMethod(value);
@@ -244,5 +148,179 @@ describe('parseBrewingMethod', () => {
   it('keeps blank and unknown values unselected', () => {
     expect(parseBrewingMethod('')).toBe('');
     expect(parseBrewingMethod('French Press')).toBe('');
+  });
+});
+
+describe('requests', () => {
+  const chosen = { beanId: 'b', grinderId: 'g', brewingMethod: 'V60' } as const;
+
+  it('starts a brew in progress and leaves its result for later', () => {
+    const request = formToSessionRequest(form({ ...chosen, rating: 9, brewTimeSeconds: 180, brewedBy: ' Sam ' }));
+    expect(request).toMatchObject({
+      ...chosen,
+      coffeeGrams: 20,
+      waterTempCelsius: null,
+      inProgress: true,
+      brewedBy: 'Sam',
+      rating: null,
+      brewTimeSeconds: null,
+    });
+    expect(formToSessionRequest(form({ ...chosen, waterTempCelsius: 94 }))).toMatchObject({
+      waterTempCelsius: 94,
+      brewedBy: null,
+    });
+  });
+
+  it('refuses to start without a method', () => {
+    expect(() => formToSessionRequest(form())).toThrow('Choose a brewing method');
+  });
+
+  it('sends the result with blanks as null', () => {
+    expect(formToResultRequest(form())).toEqual({
+      waterTempCelsius: null,
+      brewTimeSeconds: null,
+      rating: null,
+      secondRating: null,
+      tastingNotes: null,
+      feedback: null,
+      suggestions: null,
+    });
+    const result = {
+      waterTempCelsius: 94,
+      brewTimeSeconds: 185,
+      rating: 8.5,
+      secondRating: 6,
+      tastingNotes: 'Jasmine',
+      feedback: 'Fast',
+      suggestions: 'Finer',
+    };
+    expect(formToResultRequest(form(result))).toEqual(result);
+  });
+});
+
+describe('brew again links', () => {
+  it('carry the recipe but not the result', () => {
+    const session = makeSession({ rating: 8, waterTempCelsius: 94 });
+    const search = brewAgainHref(session).replace('/brew', '');
+    expect(recipeFromQuery(search)).toEqual(recipeOf(session));
+    expect(search).not.toContain('rating');
+  });
+
+  it('ignore missing and invalid values', () => {
+    expect(recipeFromQuery(brewAgainHref(makeSession({ waterTempCelsius: null })))).not.toHaveProperty(
+      'waterTempCelsius'
+    );
+    expect(recipeFromQuery('?beanId=b&brewingMethod=Tea&coffeeGrams=lots')).toEqual({ beanId: 'b' });
+  });
+});
+
+describe('newestBrew', () => {
+  it('finds the latest in any order', () => {
+    const at = (createdAt: string) => ({ createdAt });
+    expect(newestBrew([at('2026-01-02'), at('2026-01-03'), at('2026-01-01')])).toEqual(at('2026-01-03'));
+    expect(newestBrew([])).toBeUndefined();
+  });
+});
+
+describe('brewsLeft', () => {
+  it('counts whole brews at the last dose', () => {
+    const lastBrew = makeSession({ coffeeGrams: 15 });
+    expect(brewsLeftLabel(makeBean({ remainingGrams: 44, lastBrew }))).toBe('2 brews left');
+    expect(brewsLeftLabel(makeBean({ remainingGrams: 15, lastBrew }))).toBe('1 brew left');
+    expect(brewsLeftLabel(makeBean({ remainingGrams: 14, lastBrew }))).toBe('0 brews left');
+  });
+
+  it('is unknown for untracked or never brewed beans', () => {
+    expect(brewsLeft(makeBean({ remainingGrams: null, lastBrew: makeSession() }))).toBeNull();
+    expect(brewsLeftLabel(makeBean({ lastBrew: null }))).toBe('');
+  });
+});
+
+describe('grindFor', () => {
+  const brews = [
+    makeSession({ grinderId: 'grinder-1', brewingMethod: 'V60', grindSetting: 24, createdAt: '2026-01-01' }),
+    makeSession({ grinderId: 'grinder-1', brewingMethod: 'Espresso', grindSetting: 8, createdAt: '2026-01-02' }),
+  ];
+
+  it('prefers the same method, then anything on that grinder', () => {
+    expect(grindFor(makeGrinder(), 'V60', brews, 20)).toBe(24);
+    expect(grindFor(makeGrinder(), 'Chemex', brews, 20)).toBe(8);
+  });
+
+  it('keeps the current setting in range on a new grinder', () => {
+    expect(grindFor(makeGrinder({ id: 'new', maxSetting: 10 }), 'V60', brews, 20)).toBe(10);
+  });
+});
+
+describe('issues', () => {
+  const [v60] = makeMethods();
+  /** Labels and details of the amounts that are wrong. */
+  const found = (...args: Parameters<typeof parameterIssues>) =>
+    parameterIssues(...args).map(({ label, detail }) => [label, detail]);
+
+  it('names the equipment that is missing', () => {
+    expect(equipmentIssues(form()).map(({ label }) => label)).toEqual(['Coffee bean', 'Grinder', 'Brewing method']);
+    expect(equipmentIssues(form({ beanId: 'b', grinderId: 'g', brewingMethod: 'V60' }))).toEqual([]);
+  });
+
+  it('accepts a recipe inside every limit', () => {
+    expect(found(form({ waterTempCelsius: 94 }), v60, makeGrinder(), 100)).toEqual([]);
+  });
+
+  it('names each amount outside the limits', () => {
+    expect(
+      found(form({ coffeeGrams: 5, waterGrams: 2000, grindSetting: 50, waterTempCelsius: 40 }), v60, makeGrinder())
+    ).toEqual([
+      ['Coffee', '10–60 g'],
+      ['Water', '140–1080 g'],
+      ['Grind setting', '0–40'],
+      ['Water temperature', '88–100 °C'],
+    ]);
+  });
+
+  it('checks the ratio once both amounts are fine', () => {
+    expect(found(form({ waterGrams: 200 }), v60)).toEqual([['Ratio', '1:14–1:18']]);
+    expect(found(form({ waterGrams: 400 }), v60)).toEqual([['Ratio', '1:14–1:18']]);
+  });
+
+  it('says when the bag is too small', () => {
+    expect(found(form(), v60, undefined, 14)).toEqual([['Coffee', 'only 14 g left']]);
+  });
+
+  it('only reports missing amounts when the limits are unknown', () => {
+    expect(found(form({ coffeeGrams: 0, waterGrams: 0 }))).toEqual([
+      ['Coffee', undefined],
+      ['Water', undefined],
+    ]);
+    expect(found(form({ coffeeGrams: 500 }))).toEqual([]);
+  });
+});
+
+describe('ratios', () => {
+  it('offers a handful of round ratios inside the band', () => {
+    expect(ratioChoices({ min: 14, max: 18 })).toEqual([14, 15, 16, 17, 18]);
+    expect(ratioChoices({ min: 1.5, max: 3 })).toEqual([1.5, 2, 2.5, 3]);
+    expect(ratioChoices({ min: 6, max: 18 })).toEqual([6, 9, 12, 15, 18]);
+    expect(ratioChoices({ min: 1, max: 30 })).toEqual([5, 10, 15, 20, 25, 30]);
+  });
+
+  it('keeps a chosen ratio when the dose changes', () => {
+    expect(withCoffee(form(), 15, [15, 16])).toEqual({ coffeeGrams: 15, waterGrams: 240 });
+    expect(withCoffee(form({ waterGrams: 333 }), 15, [15, 16])).toEqual({ coffeeGrams: 15 });
+  });
+});
+
+describe('changesSince', () => {
+  it('lists only what differs', () => {
+    const last = recipeOf(makeSession({ grindSetting: 22, waterTempCelsius: null }));
+    expect(changesSince(last, form({ ...last, grindSetting: 24 }))).toEqual(['grind 22 → 24']);
+    expect(changesSince(last, form({ ...last, waterTempCelsius: 94 }))).toEqual(['temperature none → 94 °C']);
+    expect(changesSince({ ...last, waterTempCelsius: 94 }, form(last))).toEqual(['temperature 94 → none']);
+  });
+});
+
+describe('describeAmounts', () => {
+  it('reads as one line', () => {
+    expect(describeAmounts({ coffeeGrams: 15, waterGrams: 250, grindSetting: 24 })).toBe('15 g : 250 g · 1:16.7 · grind 24');
   });
 });

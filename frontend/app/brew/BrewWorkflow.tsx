@@ -1,61 +1,58 @@
-// Brew-logging workflow (ticket #145): the core flow that ties equipment
-// selection, parameter entry and feedback into one vertical stepper and saves
-// the brew through the typed client.
+// Brew-logging workflow: choose equipment, set the amounts, start the brew,
+// then time and rate it.
 //
-// Data flows through the injected typed client (`coffeeBrewerClient`), so tests
-// supply a fake with no network. All pure logic (gating, live ratio, grind
-// clamping, request mapping) lives in `lib/brew/recipe.ts`; this component is a
-// thin shell that wires it to MUI and the stepper.
-//
-// The coffee theme (#8B4513 brown, #4CAF50 green) and the single-column
-// vertical layout are preserved from the original sump-it page.
+// Starting saves the brew as in progress (ADR 0005), so a reload, a locked
+// phone or another screen can pick it up. Data flows through the injected typed
+// client, so tests supply a fake with no network. Pure logic lives in
+// `lib/brew/recipe.ts`.
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import {
-  Alert,
-  Box,
-  Button,
-  Container,
-  Paper,
-  Snackbar,
-  Stack,
-  Typography,
-} from '@mui/material';
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, Box, Button, Container, Paper, Snackbar, Stack, Typography } from '@mui/material';
 
 import { coffeeBrewerClient, type ApiResponse } from '@/lib/trpc/client';
-import type { BrewingSession, CoffeeBean, Grinder } from '@/lib/api/types';
+import type {
+  ActiveBean,
+  BrewingSession,
+  Grinder,
+  MethodRecipe,
+  SessionListItem,
+} from '@/lib/api/types';
 import {
-  areParametersComplete,
+  describeAmounts,
   emptyBrewForm,
+  equipmentIssues,
+  formToResultRequest,
   formToSessionRequest,
-  isEquipmentComplete,
+  grindFor,
+  newestBrew,
+  parameterIssues,
+  recipeFromQuery,
+  recipeOf,
   toFriendlyError,
   UNREACHABLE_MESSAGE,
   type BrewFormData,
 } from '@/lib/brew/recipe';
+import { nextBrewer, readHousehold, saveHousehold, type Household } from '@/lib/household/names';
+import { methodLabel } from '@/lib/sessions/history';
+import { readStored, writeStored } from '@/lib/storage';
 
-import { IntegratedVerticalStepper } from './IntegratedVerticalStepper';
+import { SpokenStatus } from '@/app/shared/SpokenStatus';
 import { BeanSelector } from './BeanSelector';
-import { BrewingParameters } from './BrewingParameters';
 import { BrewFeedback } from './BrewFeedback';
+import { BrewingParameters } from './BrewingParameters';
+import { BrewSentence } from './BrewSentence';
+import { HouseholdPicker } from './HouseholdPicker';
+import { IntegratedVerticalStepper } from './IntegratedVerticalStepper';
+import { IssueChips } from './IssueChips';
+import { RepeatCard, ResumeCard } from './StartCards';
 
-/**
- * The subset of the typed client this workflow needs.
- *
- * Resolve/reject contract: every method is expected to RESOLVE an
- * {@link ApiResponse} - success as `{ data }`, failure as `{ error, details }` -
- * and MUST NOT reject. The real `coffeeBrewerClient`/`apiFetch` upholds this by
- * catching all fetch/parse failures and converting them into a resolved
- * `{ error }`. Because the client is injectable (tests, alternate adapters,
- * future wrappers), the workflow still defends the seam: should an adapter
- * reject anyway, both `loadData` and `handleSubmit` treat the thrown value as
- * an unreachable-backend error rather than letting it break the flow.
- */
+/** The subset of the typed client this workflow needs. */
 export interface BrewClient {
   beans: Pick<typeof coffeeBrewerClient.beans, 'getActive'>;
   grinders: Pick<typeof coffeeBrewerClient.grinders, 'list'>;
-  sessions: Pick<typeof coffeeBrewerClient.sessions, 'list' | 'create'>;
+  methods: typeof coffeeBrewerClient.methods;
+  sessions: Pick<typeof coffeeBrewerClient.sessions, 'list' | 'create' | 'recordResult' | 'delete'>;
 }
 
 /** Props for {@link BrewWorkflow}. */
@@ -64,322 +61,416 @@ export interface BrewWorkflowProps {
   client?: BrewClient;
 }
 
-/** Props for {@link WorkflowFooter}. */
-interface WorkflowFooterProps {
-  /** The zero-based index of the current step. */
-  currentStep: number;
-  /** Whether the user may advance past the current step. */
-  canProceed: boolean;
-  /** A save error to surface, if any. */
-  saveError: string | null;
-  /** Returns to the previous step. */
-  onBack: () => void;
-  /** Advances to the next step. */
-  onNext: () => void;
-  /** Saves the completed brew session. */
-  onSubmit: () => void;
+const STEPS = ['Equipment', 'Amounts', 'Brew & rate'];
+const INSTRUCTIONS = [
+  'Choose the bean, grinder and method.',
+  'Set the amounts, then tap Start brew as the water goes on.',
+  'Stop the timer when the coffee is done.',
+];
+const VIEW_KEY = 'sump-it.brew-view';
+
+/**
+ * Call the client without trusting it to resolve. The real client never
+ * rejects, but it is injected, and a rejection must not strand the page.
+ */
+async function attempt<T>(call: () => Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
+  try {
+    return await call();
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'Something went wrong. Try again.' };
+  }
 }
 
-/** Props for {@link StepNavigation}. */
-interface StepNavigationProps {
-  /** The zero-based index of the current step. */
-  currentStep: number;
-  /** Whether the user may advance past the current step. */
-  canProceed: boolean;
-  /** Returns to the previous step. */
-  onBack: () => void;
-  /** Advances to the next step. */
-  onNext: () => void;
-  /** Saves the completed brew session. */
-  onSubmit: () => void;
-}
-
-/**
- * The bottom navigation row for the workflow: Back on the left, and either
- * Next (steps 0-1) or "Save Brew Session" (final step) on the right.
- */
-const StepNavigation: React.FC<StepNavigationProps> = ({
-  currentStep,
-  canProceed,
-  onBack,
-  onNext,
-  onSubmit,
-}) => (
-  <Stack
-    direction={{ xs: 'column', sm: 'row' }}
-    spacing={2}
-    justifyContent="space-between"
-    alignItems="center"
-  >
-    <Button
-      variant="outlined"
-      disabled={currentStep === 0}
-      onClick={onBack}
-      size="large"
-      sx={{ minWidth: { xs: '100%', sm: 120 } }}
-    >
-      Back
-    </Button>
-
-    {currentStep < 2 ? (
-      <Button
-        variant="contained"
-        color="primary"
-        onClick={onNext}
-        disabled={!canProceed}
-        size="large"
-        sx={{ minWidth: { xs: '100%', sm: 120 } }}
-      >
-        Next
-      </Button>
-    ) : (
-      <Button
-        variant="contained"
-        color="success"
-        onClick={onSubmit}
-        size="large"
-        sx={{ minWidth: { xs: '100%', sm: 120 } }}
-      >
-        Save Brew Session
-      </Button>
-    )}
-  </Stack>
-);
-
-/**
- * The footer region below the stepper: a "complete required fields" hint, any
- * save error, and the Back/Next/Save navigation row.
- */
-const WorkflowFooter: React.FC<WorkflowFooterProps> = ({
-  currentStep,
-  canProceed,
-  saveError,
-  onBack,
-  onNext,
-  onSubmit,
-}) => (
-  <Box sx={{ mt: 6, pt: 3, borderTop: 1, borderColor: 'divider' }}>
-    {!canProceed && currentStep < 2 && (
-      <Alert severity="info" sx={{ mb: 2 }}>
-        Please complete all required fields before proceeding.
-      </Alert>
-    )}
-
-    {saveError && (
-      <Alert severity="error" sx={{ mb: 2 }}>
-        {saveError}
-      </Alert>
-    )}
-
-    <StepNavigation
-      currentStep={currentStep}
-      canProceed={canProceed}
-      onBack={onBack}
-      onNext={onNext}
-      onSubmit={onSubmit}
-    />
-  </Box>
-);
-
-/**
- * The brew-logging workflow: ties equipment selection, parameter entry and
- * feedback into one vertical stepper and saves the brew through the typed
- * client. Pure logic (gating, live ratio, grind clamping, request mapping)
- * lives in `lib/brew/recipe.ts`; this component is the MUI shell that wires it
- * to the stepper.
- */
+/** The whole brew page. */
 export function BrewWorkflow({ client = coffeeBrewerClient }: BrewWorkflowProps) {
-  const [currentStep, setCurrentStep] = useState(0);
-  const [formData, setFormData] = useState<BrewFormData>(emptyBrewForm());
+  const [step, setStep] = useState(0);
+  const [form, setForm] = useState<BrewFormData>(emptyBrewForm);
+  const [asSentence, setAsSentence] = useState(false);
 
-  const [beans, setBeans] = useState<CoffeeBean[]>([]);
+  const [beans, setBeans] = useState<ActiveBean[]>([]);
   const [grinders, setGrinders] = useState<Grinder[]>([]);
-  const [previousSessions, setPreviousSessions] = useState<BrewingSession[]>([]);
+  const [methods, setMethods] = useState<MethodRecipe[]>([]);
+  const [recent, setRecent] = useState<SessionListItem[]>([]);
+  const [household, setHousehold] = useState<Household>([]);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
 
+  /** The brew on step 3: which record it is and when the water went on. */
+  const [started, setStarted] = useState<{ id: string; at: number } | null>(null);
+  const [saved, setSaved] = useState<{ id: string; at: number; form: BrewFormData } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  /** Load beans, grinders, and previous sessions for the workflow. */
-  const loadData = useCallback(async () => {
+  const load = useCallback(async () => {
     setLoading(true);
-    try {
-      const [beansRes, grindersRes, sessionsRes] = await Promise.all([
-        client.beans.getActive(),
-        client.grinders.list(),
-        client.sessions.list({ limit: 5 }),
-      ]);
-
-      const firstError = beansRes.error ?? grindersRes.error ?? sessionsRes.error;
-      if (firstError) {
-        // If the very first data load fails, the backend is effectively
-        // unreachable from the user's point of view; show a friendly message
-        // rather than a raw fetch error like "Failed to fetch".
-        setLoadError(UNREACHABLE_MESSAGE);
-      } else {
-        setLoadError(null);
-      }
-      setBeans(beansRes.data ?? []);
-      setGrinders(grindersRes.data?.items ?? []);
-      setPreviousSessions(sessionsRes.data?.items ?? []);
-    } catch {
-      // The injected client is contracted never to reject, but it is still a
-      // seam we do not fully control. A rejection here means the backend is
-      // effectively unreachable; surface the friendly message and leave the
-      // bean/grinder/session state at its existing (empty) defaults.
-      setLoadError(UNREACHABLE_MESSAGE);
-    } finally {
-      // Clearing loading in `finally` guarantees a rejecting adapter can never
-      // leave the workflow stuck in its loading state.
-      setLoading(false);
-    }
+    const [beansRes, grindersRes, methodsRes, sessionsRes] = await Promise.all([
+      attempt(() => client.beans.getActive()),
+      attempt(() => client.grinders.list()),
+      attempt(() => client.methods.list()),
+      attempt(() => client.sessions.list({ limit: 50 })),
+    ]);
+    // Without the limits the backend still checks the brew when it starts.
+    setLoadError(beansRes.error ?? grindersRes.error ?? sessionsRes.error ? UNREACHABLE_MESSAGE : null);
+    const loaded = {
+      beans: beansRes.data ?? [],
+      grinders: grindersRes.data?.items ?? [],
+      recent: sessionsRes.data?.items ?? [],
+    };
+    setBeans(loaded.beans);
+    setGrinders(loaded.grinders);
+    setRecent(loaded.recent);
+    setMethods(methodsRes.data ?? []);
+    setLoading(false);
+    return loaded;
   }, [client]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    const names = readHousehold();
+    setHousehold(names);
+    setAsSentence(readStored(VIEW_KEY) === 'sentence');
+    void load().then((loaded) => {
+      const linked = recipeFromQuery(window.location.search);
+      setForm((current) => ({
+        ...current,
+        ...withKnownEquipment(linked, loaded.beans, loaded.grinders),
+        brewedBy: nextBrewer(names, loaded.recent[0]?.brewedBy),
+      }));
+    });
+  }, [load]);
 
-  /** Apply changes from the current brewing step. */
-  const updateFormData = (updates: Partial<BrewFormData>) => {
-    setFormData((prev) => ({ ...prev, ...updates }));
-  };
+  const bean = beans.find(({ id }) => id === form.beanId);
+  const grinder = grinders.find(({ id }) => id === form.grinderId);
+  const limits = methods.find(({ method }) => method === form.brewingMethod);
+  // Amounts only compare within the same method, and grind within a grinder.
+  const lastBrew =
+    bean?.lastBrew?.brewingMethod === form.brewingMethod && bean.lastBrew.grinderId === form.grinderId
+      ? recipeOf(bean.lastBrew)
+      : undefined;
+  const openBrew = recent.find(({ inProgress }) => inProgress);
+  const repeatable = newestBrew(
+    beans.flatMap((candidate) =>
+      candidate.lastBrew ? [{ bean: candidate, createdAt: candidate.lastBrew.createdAt }] : []
+    )
+  )?.bean;
 
-  const selectedGrinder = grinders.find((g) => g.id === formData.grinderId);
+  const update = (updates: Partial<BrewFormData>) => setForm((current) => ({ ...current, ...updates }));
 
-  const equipmentReady = isEquipmentComplete(formData);
-  const parametersReady = areParametersComplete(formData);
-  const canProceed = currentStep === 0 ? equipmentReady : currentStep === 1 ? parametersReady : true;
-
-  /** Advance from the current enabled step. */
-  const handleNext = () => {
-    setCurrentStep((step) => step + 1);
-  };
-
-  /** Return to the previous brewing step. */
-  const handleBack = () => {
-    setCurrentStep((step) => step - 1);
-  };
-
-  /** Clear the completed brew and return to equipment selection. */
-  const resetForm = () => {
-    setFormData(emptyBrewForm());
-    setCurrentStep(0);
-  };
-
-  /** Save the brew, report errors, and refresh equipment on success. */
-  const handleSubmit = async () => {
-    setSaveError(null);
-
-    let response: ApiResponse<BrewingSession>;
-    try {
-      response = await client.sessions.create(formToSessionRequest(formData));
-    } catch (error) {
-      // The injected client is contracted never to reject, but we still defend
-      // the seam: route a thrown value through the same friendly-error handling
-      // as a resolved error, and do not reset the form or show success.
-      const message = error instanceof Error ? error.message : 'Failed to save brew session';
-      setSaveError(toFriendlyError(message));
-      return;
+  /** Apply an equipment choice, filling in what is known to go with it. */
+  const chooseEquipment = (updates: Partial<BrewFormData>) => {
+    const next = { ...form, ...updates };
+    const chosenBean = beans.find(({ id }) => id === next.beanId);
+    const brews: BrewingSession[] = [
+      ...recent,
+      ...beans.flatMap(({ lastBrew: brew }) => (brew ? [brew] : [])),
+    ];
+    if (updates.beanId && chosenBean?.lastBrew) {
+      Object.assign(next, withKnownEquipment(recipeOf(chosenBean.lastBrew), beans, grinders));
+    } else if (updates.brewingMethod) {
+      const defaults = methods.find(({ method }) => method === updates.brewingMethod);
+      if (chosenBean?.lastBrew?.brewingMethod === updates.brewingMethod) {
+        const { coffeeGrams, waterGrams, waterTempCelsius } = recipeOf(chosenBean.lastBrew);
+        Object.assign(next, { coffeeGrams, waterGrams, waterTempCelsius });
+      } else if (defaults) {
+        next.coffeeGrams = defaults.defaultCoffeeGrams;
+        next.waterGrams = defaults.defaultWaterGrams;
+        next.waterTempCelsius = undefined;
+      }
     }
+    const chosenGrinder = grinders.find(({ id }) => id === next.grinderId);
+    if (chosenGrinder && (updates.grinderId || updates.brewingMethod)) {
+      next.grindSetting = grindFor(chosenGrinder, next.brewingMethod, brews, next.grindSetting);
+    }
+    setForm(next);
+  };
 
+  const amountIssues = parameterIssues(form, limits, grinder, bean?.remainingGrams);
+  const issues = asSentence
+    ? [...equipmentIssues(form), ...amountIssues]
+    : step === 0
+      ? equipmentIssues(form)
+      : amountIssues;
+
+  /** Run a request with the buttons locked; true when it succeeded. */
+  const run = async <T,>(call: () => Promise<ApiResponse<T>>, onSuccess: (data: T | undefined) => void) => {
+    setBusy(true);
+    setError(null);
+    const response = await attempt(call);
+    setBusy(false);
     if (response.error) {
-      // Business errors (insufficient quantity, recipe violations) are already
-      // actionable; a bare network failure becomes the friendly unreachable
-      // message via toFriendlyError.
-      setSaveError(toFriendlyError(response.error));
+      setError(toFriendlyError(response.error));
       return;
     }
-
-    setSavedMessage('Brewing session saved.');
-    resetForm();
-    loadData();
+    onSuccess(response.data);
   };
 
-  const steps = ['Equipment Selection', 'Brewing Parameters', 'Brew & Rate'];
+  const startBrew = () =>
+    run(
+      () => client.sessions.create(formToSessionRequest(form)),
+      (session) => {
+        setSaved(null);
+        setStarted({ id: (session as BrewingSession).id, at: Date.now() });
+        setStep(2);
+      }
+    );
 
-  const stepConfig = [
-    {
-      title: 'Select your coffee and brewing equipment',
-      description: 'Choose the coffee beans, brewing method, and grinder for your brew.',
-      content: (
-        <BeanSelector
-          formData={formData}
-          updateFormData={updateFormData}
-          beans={beans}
-          grinders={grinders}
-          isLoading={loading}
-        />
-      ),
-    },
-    {
-      title: 'Configure your brewing parameters',
-      description: 'Set coffee amount, water, and grind setting. The coffee ratio updates live.',
-      content: (
-        <BrewingParameters
-          formData={formData}
-          updateFormData={updateFormData}
-          previousSessions={previousSessions}
-          isLoading={loading}
-          selectedGrinder={selectedGrinder}
-        />
-      ),
-    },
-    {
-      title: 'Brew your coffee and rate the results',
-      description: 'Record a rating, tasting notes, feedback and suggestions, then save.',
-      content: (
-        <BrewFeedback formData={formData} updateFormData={updateFormData} onSubmit={handleSubmit} />
-      ),
-    },
+  const saveBrew = ({ id, at }: { id: string; at: number }) =>
+    run(
+      () => client.sessions.recordResult(id, formToResultRequest(form)),
+      () => {
+        setSaved({ id, at, form });
+        setStarted(null);
+        setForm({ ...emptyBrewForm(), brewedBy: nextBrewer(household, form.brewedBy) });
+        setStep(0);
+        void load();
+      }
+    );
+
+  /** Delete the brew and return its coffee, keeping the recipe on screen. */
+  const cancelBrew = (id: string) =>
+    run(
+      () => client.sessions.delete(id),
+      () => {
+        setStarted(null);
+        setForm({
+          ...form,
+          brewTimeSeconds: undefined,
+          rating: undefined,
+          secondRating: undefined,
+          tastingNotes: undefined,
+          feedback: undefined,
+          suggestions: undefined,
+        });
+        setStep(1);
+        void load();
+      }
+    );
+
+  const resume = (brew: SessionListItem) => {
+    setForm({
+      ...recipeOf(brew),
+      brewedBy: brew.brewedBy ?? undefined,
+      brewTimeSeconds: brew.brewTimeSeconds ?? undefined,
+    });
+    setStarted({ id: brew.id, at: Date.parse(brew.createdAt) });
+    setStep(2);
+  };
+
+  const switchView = () => {
+    writeStored(VIEW_KEY, asSentence ? 'steps' : 'sentence');
+    setAsSentence(!asSentence);
+    setStep(0);
+  };
+
+  const equipment = [bean?.name, grinder && `${grinder.brand} ${grinder.model}`, methodLabel(form.brewingMethod)]
+    .filter(Boolean)
+    .join(' · ');
+  const summaries = [equipment, describeAmounts(form)];
+
+  const content = [
+    <BeanSelector
+      key="equipment"
+      formData={form}
+      updateFormData={chooseEquipment}
+      beans={beans}
+      grinders={grinders}
+      isLoading={loading}
+    />,
+    <BrewingParameters
+      key="amounts"
+      formData={form}
+      updateFormData={update}
+      limits={limits}
+      selectedGrinder={grinder}
+      lastBrew={lastBrew}
+    />,
+    started && (
+      <BrewFeedback
+        key="result"
+        formData={form}
+        updateFormData={update}
+        startedAt={started.at}
+        onRestart={() => setStarted({ ...started, at: Date.now() })}
+        limits={limits}
+        household={household}
+      />
+    ),
   ];
+  const sentence = asSentence && !started;
 
   return (
-    <Container maxWidth="md">
-      <Box sx={{ py: 4 }}>
-        <Typography variant="h4" gutterBottom sx={{ color: '#8B4513', fontWeight: 600 }}>
-          Coffee Brewing Tracker
-        </Typography>
-
-        <Typography variant="body1" color="text.secondary" paragraph>
-          Track and improve your coffee brewing with this 3-step workflow.
-        </Typography>
+    <Container maxWidth="md" component="main">
+      <Box sx={{ py: 3 }}>
+        <Stack direction="row" justifyContent="space-between" alignItems="center">
+          <Typography variant="h4" component="h1" color="primary" fontWeight={600}>
+            Brew
+          </Typography>
+          {!started && (
+            <Button size="small" onClick={switchView}>
+              {asSentence ? 'Show as steps' : 'Show as one sentence'}
+            </Button>
+          )}
+        </Stack>
 
         {loadError && (
-          <Alert severity="error" sx={{ mb: 2 }}>
+          <Alert
+            severity="error"
+            sx={{ mt: 2 }}
+            action={
+              <Button color="inherit" onClick={() => void load()}>
+                Try again
+              </Button>
+            }
+          >
             {loadError}
           </Alert>
         )}
-
-        <Paper elevation={1} sx={{ p: { xs: 3, sm: 4 }, mt: 3, minHeight: '70vh' }}>
-          <Typography variant="h6" gutterBottom sx={{ mb: 4, color: '#8B4513', fontWeight: 600 }}>
-            Brewing Steps
-          </Typography>
-
-          <IntegratedVerticalStepper
-            steps={steps}
-            activeStep={currentStep}
-            getStepInstructions={(index) => stepConfig[index]}
-            getStepContent={(index) => stepConfig[index].content}
+        {!started && openBrew && (
+          <ResumeCard
+            brew={openBrew}
+            busy={busy}
+            onFinish={() => resume(openBrew)}
+            onDiscard={() => void run(() => client.sessions.delete(openBrew.id), () => void load())}
           />
-
-          <WorkflowFooter
-            currentStep={currentStep}
-            canProceed={canProceed}
-            saveError={saveError}
-            onBack={handleBack}
-            onNext={handleNext}
-            onSubmit={handleSubmit}
+        )}
+        {step === 0 && !openBrew && repeatable && form.beanId === '' && (
+          <RepeatCard
+            bean={repeatable}
+            onRepeat={() => {
+              chooseEquipment({ beanId: repeatable.id });
+              if (!asSentence) {
+                setStep(1);
+              }
+            }}
           />
+        )}
+
+        <Paper elevation={1} sx={{ p: { xs: 2, sm: 4 }, mt: 2 }}>
+          {step === 0 && (
+            <HouseholdPicker
+              household={household}
+              onNames={(names) => {
+                const next = saveHousehold(names);
+                setHousehold(next);
+                update({ brewedBy: nextBrewer(next, recent[0]?.brewedBy) });
+              }}
+              brewedBy={form.brewedBy}
+              onBrewedBy={(brewedBy) => update({ brewedBy })}
+            />
+          )}
+
+          {sentence ? (
+            <BrewSentence formData={form} updateFormData={chooseEquipment} beans={beans} grinders={grinders} />
+          ) : (
+            <IntegratedVerticalStepper
+              steps={STEPS}
+              activeStep={step}
+              getStepInstructions={(index) => INSTRUCTIONS[index]}
+              getStepContent={(index) => content[index]}
+              getStepSummary={(index) => summaries[index]}
+            />
+          )}
+          {/* Heard after the new step's heading, which takes the focus. */}
+          <SpokenStatus>{!sentence && step > 0 && `Step ${step + 1} of 3. ${summaries[step - 1]}`}</SpokenStatus>
+
+          <Box sx={{ mt: 3, pt: 3, borderTop: 1, borderColor: 'divider' }}>
+            {!started && !loading && <IssueChips issues={issues} />}
+            {error && (
+              <Alert severity="error" sx={{ mb: 2 }}>
+                {error}
+              </Alert>
+            )}
+            <Stack direction={{ xs: 'column-reverse', sm: 'row' }} spacing={2} justifyContent="space-between">
+              {started ? (
+                <>
+                  <Button
+                    color="error"
+                    size="large"
+                    disabled={busy}
+                    onClick={() => void cancelBrew(started.id)}
+                  >
+                    Cancel brew
+                  </Button>
+                  <Button
+                    variant="contained"
+                    color="success"
+                    size="large"
+                    disabled={busy}
+                    onClick={() => void saveBrew(started)}
+                    sx={{ minHeight: 56 }}
+                  >
+                    Save brew
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    variant="outlined"
+                    size="large"
+                    disabled={step === 0}
+                    onClick={() => setStep(0)}
+                    sx={{ visibility: step === 0 ? 'hidden' : 'visible' }}
+                  >
+                    Back
+                  </Button>
+                  <Button
+                    variant="contained"
+                    size="large"
+                    disabled={busy || issues.length > 0}
+                    onClick={() => (sentence || step === 1 ? void startBrew() : setStep(1))}
+                    sx={{ minHeight: 56 }}
+                  >
+                    {sentence || step === 1 ? 'Start brew' : 'Next'}
+                  </Button>
+                </>
+              )}
+            </Stack>
+          </Box>
         </Paper>
       </Box>
 
       <Snackbar
-        open={savedMessage !== null}
-        autoHideDuration={4000}
-        onClose={() => setSavedMessage(null)}
-        message={savedMessage ?? ''}
+        open={saved !== null}
+        autoHideDuration={6000}
+        onClose={(_event, reason) => {
+          // A stray tap elsewhere must not take the Undo button away.
+          if (reason !== 'clickaway') {
+            setSaved(null);
+          }
+        }}
+        message="Brew saved."
+        action={
+          saved && (
+            <Button
+              color="inherit"
+              onClick={() => {
+                // The brew was made; reopen it. Cancel brew returns the coffee.
+                setForm(saved.form);
+                setStarted(saved);
+                setSaved(null);
+                setStep(2);
+              }}
+            >
+              Undo
+            </Button>
+          )
+        }
       />
     </Container>
   );
+}
+
+/** Drop equipment that is no longer available, such as a retired grinder. */
+function withKnownEquipment<T extends Partial<BrewFormData>>(
+  recipe: T,
+  beans: ActiveBean[],
+  grinders: Grinder[]
+): T {
+  const known = { ...recipe };
+  if (known.beanId && !beans.some(({ id }) => id === known.beanId)) {
+    known.beanId = '';
+  }
+  if (known.grinderId && !grinders.some(({ id }) => id === known.grinderId)) {
+    known.grinderId = '';
+  }
+  return known;
 }

@@ -16,7 +16,7 @@ A brew existed only in the browser until it was rated and saved. A reload lost i
 
 ## Decision
 
-`brewing_sessions.in_progress` marks a started brew. `POST /sessions` validates it and takes the coffee from the bean as before. `PUT /sessions/:id/result` records time, temperature, ratings and notes and closes it, and can be repeated to rate later. `DELETE /sessions/:id` removes a brew and returns its coffee in one transaction. `brewed_by` and `second_rating` are plain fields; there are no accounts.
+`brewing_sessions.in_progress` marks a started brew. `POST /sessions` validates it and takes the coffee from the bean as before. `PUT /sessions/:id/result` records time, temperature, ratings and notes and closes it, and can be repeated to rate later. `DELETE /sessions/:id` removes a brew and returns its coffee in one transaction. `brewed_by` and `second_rating` are plain fields; there are no accounts. Undo after saving reopens the same brew rather than deleting it, so a mistaken tap loses nothing.
 
 ## Consequences
 

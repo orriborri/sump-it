@@ -1,61 +1,120 @@
-import { describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { emptyBrewForm, type BrewFormData } from '@/lib/brew/recipe';
+import { makeMethods } from '@/test/fixtures';
 
 import { BrewFeedback } from './BrewFeedback';
-import { emptyBrewForm, type BrewFormData } from '@/lib/brew/recipe';
 
-function setup(overrides: Partial<BrewFormData> = {}) {
-  const updateFormData = vi.fn();
-  const onSubmit = vi.fn();
-  render(
+const START = new Date('2026-06-02T08:00:00Z').getTime();
+let form: BrewFormData;
+
+function Harness({ household = [] as string[], limits = false }) {
+  const [data, setData] = useState<BrewFormData>(emptyBrewForm());
+  const [startedAt, setStartedAt] = useState(START);
+  form = data;
+  return (
     <BrewFeedback
-      formData={{ ...emptyBrewForm(), ...overrides }}
-      updateFormData={updateFormData}
-      onSubmit={onSubmit}
+      formData={data}
+      updateFormData={(updates) => setData((current) => ({ ...current, ...updates }))}
+      startedAt={startedAt}
+      onRestart={() => setStartedAt(Date.now())}
+      limits={limits ? makeMethods()[0] : undefined}
+      household={household}
     />
   );
-  return { updateFormData, onSubmit };
 }
 
-describe('BrewFeedback', () => {
-  it('offers ratings from 1.0 to 10.0 in 0.5 steps plus a no-rating option', async () => {
-    const user = userEvent.setup();
-    setup();
-    await user.click(screen.getByLabelText('Rating'));
-    const listbox = screen.getByRole('listbox');
-    // 1.0..10.0 in 0.5 steps = 19 values, plus the "No rating" option = 20.
-    expect(within(listbox).getAllByRole('option')).toHaveLength(20);
-    expect(within(listbox).getByText('1.0')).toBeInTheDocument();
-    expect(within(listbox).getByText('7.5')).toBeInTheDocument();
-    expect(within(listbox).getByText('10.0')).toBeInTheDocument();
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const wait = (seconds: number) => act(() => vi.advanceTimersByTime(seconds * 1000));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(START);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  Reflect.deleteProperty(navigator, 'wakeLock');
+});
+
+describe('timing the pour', () => {
+  it('runs from the start of the brew and records the time on Stop', () => {
+    render(<Harness limits />);
+    wait(60);
+    expect(screen.getByRole('timer')).toHaveTextContent('1:00');
+    expect(screen.getByText('too low: 2:00 to 6:00')).toBeInTheDocument();
+    wait(125);
+    press('Stop');
+    expect(form.brewTimeSeconds).toBe(185);
+    wait(60);
+    expect(screen.getByRole('timer')).toHaveTextContent('3:05');
   });
 
-  it('sets a numeric rating when a value is picked', async () => {
-    const user = userEvent.setup();
-    const { updateFormData } = setup();
-    await user.click(screen.getByLabelText('Rating'));
-    await user.click(within(screen.getByRole('listbox')).getByText('8.5'));
-    expect(updateFormData).toHaveBeenCalledWith({ rating: 8.5 });
+  it('starts over on Restart', () => {
+    render(<Harness />);
+    wait(30);
+    press('Stop');
+    press('Restart');
+    expect(form.brewTimeSeconds).toBeUndefined();
+    wait(10);
+    expect(screen.getByRole('timer')).toHaveTextContent('0:10');
   });
 
-  it('clears the rating when "No rating" is picked', async () => {
-    const user = userEvent.setup();
-    const { updateFormData } = setup({ rating: 8 });
-    await user.click(screen.getByLabelText('Rating'));
-    const listbox = screen.getByRole('listbox');
-    await user.click(within(listbox).getByText('No rating'));
-    expect(updateFormData).toHaveBeenCalledWith({ rating: undefined });
+  it('accepts a typed time instead', () => {
+    render(<Harness />);
+    fireEvent.change(screen.getByLabelText('Brew time in seconds'), { target: { value: '170' } });
+    expect(screen.getByRole('timer')).toHaveTextContent('2:50');
   });
 
-  it('captures tasting notes, feedback and suggestions', async () => {
-    const user = userEvent.setup();
-    const { updateFormData } = setup();
-    await user.type(screen.getByLabelText('Tasting notes'), 'A');
-    expect(updateFormData).toHaveBeenLastCalledWith({ tastingNotes: 'A' });
-    await user.type(screen.getByLabelText('Feedback'), 'B');
-    expect(updateFormData).toHaveBeenLastCalledWith({ feedback: 'B' });
-    await user.type(screen.getByLabelText('Suggestions'), 'C');
-    expect(updateFormData).toHaveBeenLastCalledWith({ suggestions: 'C' });
+  it('keeps the screen on only while the clock runs', async () => {
+    const release = vi.fn();
+    const request = vi.fn().mockResolvedValue({ release });
+    Object.defineProperty(navigator, 'wakeLock', { value: { request }, configurable: true });
+    render(<Harness />);
+    expect(request).toHaveBeenCalledWith('screen');
+    press('Stop');
+    await act(async () => undefined);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('carries on when the screen lock is refused', async () => {
+    const request = vi.fn().mockRejectedValue(new Error('low battery'));
+    Object.defineProperty(navigator, 'wakeLock', { value: { request }, configurable: true });
+    render(<Harness />);
+    press('Stop');
+    await act(async () => undefined);
+    expect(form.brewTimeSeconds).toBe(0);
+  });
+});
+
+describe('rating', () => {
+  it('sets, halves and clears a rating with taps', () => {
+    render(<Harness />);
+    expect(screen.getByRole('button', { name: 'Rating add half a point' })).toBeDisabled();
+    press('Rating 8');
+    press('Rating add half a point');
+    expect(form.rating).toBe(8.5);
+    expect(screen.getByText('Rating: 8.5 / 10')).toBeInTheDocument();
+    press('Rating add half a point');
+    expect(form.rating).toBe(8);
+    press('Rating 8');
+    expect(form.rating).toBeUndefined();
+    press('Rating 10');
+    expect(screen.getByRole('button', { name: 'Rating add half a point' })).toBeDisabled();
+  });
+
+  it('gives each of two people their own rating', () => {
+    render(<Harness household={['Sam', 'Alex']} />);
+    press('Sam 8');
+    press('Alex 6');
+    expect(form).toMatchObject({ rating: 8, secondRating: 6 });
+  });
+
+  it('records the notes', () => {
+    render(<Harness />);
+    fireEvent.change(screen.getByLabelText('Tasting notes'), { target: { value: 'Jasmine' } });
+    fireEvent.change(screen.getByLabelText('What to try next time'), { target: { value: 'Finer' } });
+    expect(form).toMatchObject({ tastingNotes: 'Jasmine', suggestions: 'Finer' });
   });
 });

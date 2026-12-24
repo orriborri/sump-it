@@ -21,7 +21,7 @@ describe('SessionsPage', () => {
     render(<SessionsPage />);
 
     expect(
-      screen.getByRole('heading', { name: 'Brewing Session History' }),
+      screen.getByRole('heading', { name: 'History' }),
     ).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByText('network disabled in test')).toBeInTheDocument(),

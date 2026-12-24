@@ -275,6 +275,10 @@ describe('coffeeBrewerClient.sessions', () => {
       grinderType: 'BurrConical',
       brewingMethod: 'V60',
       ratingMin: 8,
+      beanId: 'b1',
+      brewedFrom: '2026-01-01T00:00:00Z',
+      brewedBefore: '2026-01-02T00:00:00Z',
+      inProgress: true,
       q: 'jasmine',
     });
     const [url] = fetchMock.mock.calls[0];
@@ -287,6 +291,10 @@ describe('coffeeBrewerClient.sessions', () => {
     expect(url).toContain('grinderType=BurrConical');
     expect(url).toContain('brewingMethod=V60');
     expect(url).toContain('ratingMin=8');
+    expect(url).toContain('beanId=b1');
+    expect(url).toContain('brewedFrom=2026-01-01T00%3A00%3A00Z');
+    expect(url).toContain('brewedBefore=2026-01-02T00%3A00%3A00Z');
+    expect(url).toContain('inProgress=true');
     expect(url).toContain('q=jasmine');
   });
 
@@ -297,6 +305,28 @@ describe('coffeeBrewerClient.sessions', () => {
       `${BASE}/sessions`,
       expect.objectContaining({ method: 'POST', body: JSON.stringify(body) })
     );
+  });
+
+  it('recordResult PUTs the result', async () => {
+    const body = { rating: 8 } as never;
+    await coffeeBrewerClient.sessions.recordResult('s1', body);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${BASE}/sessions/s1/result`,
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify(body) })
+    );
+  });
+
+  it('delete DELETEs the session', async () => {
+    await coffeeBrewerClient.sessions.delete('s1');
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${BASE}/sessions/s1`,
+      expect.objectContaining({ method: 'DELETE' })
+    );
+  });
+
+  it('methods.list targets /methods', async () => {
+    await coffeeBrewerClient.methods.list();
+    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/methods`, expect.anything());
   });
 
   it('duplicate POSTs to /sessions/:id/duplicate', async () => {

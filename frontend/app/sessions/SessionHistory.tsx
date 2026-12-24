@@ -1,6 +1,6 @@
-// Brewing-session history with filter, search and duplicate (ticket #146).
+// Brewing-session history: find, compare, rate and repeat brews (ticket #146).
 //
-// Wired through the injected typed client (`coffeeBrewerClient.sessions`) so
+// Wired through the injected typed client (`coffeeBrewerClient`) so
 // the whole flow uses the ts-rs generated contract with no `any`. The client is
 // injected via props (defaulting to the real client) so tests supply a fake and
 // drive every branch to 100% coverage. All pure logic (param building, paging,
@@ -11,7 +11,7 @@
 // BrewWorkflow / BeanManager / GrinderManager.
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Box,
@@ -20,6 +20,7 @@ import {
   CircularProgress,
   FormControl,
   InputLabel,
+  Link,
   MenuItem,
   Paper,
   Select,
@@ -28,26 +29,35 @@ import {
   Typography,
 } from '@mui/material';
 
-import { coffeeBrewerClient, type ApiResponse, type SessionListParams } from '@/lib/trpc/client';
-import type { BrewingSession, PaginatedResponse } from '@/lib/api/types';
+import { RatingPicker } from '@/app/shared/RatingPicker';
+import { coffeeBrewerClient } from '@/lib/trpc/client';
+import type { BrewingSession, CoffeeBean, SessionListItem } from '@/lib/api/types';
+import { brewAgainHref } from '@/lib/brew/recipe';
+import { formatBrewTime } from '@/lib/format';
+import { readHousehold, type Household } from '@/lib/household/names';
 import {
   GRINDER_TYPE_OPTIONS,
   METHOD_OPTIONS,
+  PERIOD_OPTIONS,
+  activeFilterCount,
   buildListParams,
   emptyFilterForm,
+  formatBrewedAt,
   formatRating,
   formatRatio,
   hasNextPage,
   hasPrevPage,
+  isFiltered,
   methodLabel,
   pageSummary,
   type SessionFilterForm,
 } from '@/lib/sessions/history';
+import { GrindChart } from './GrindChart';
 
 /** The subset of the typed client this component depends on. */
 export interface SessionHistoryClient {
-  list: (params?: SessionListParams) => Promise<ApiResponse<PaginatedResponse<BrewingSession>>>;
-  duplicate: (id: string) => Promise<ApiResponse<BrewingSession>>;
+  beans: Pick<typeof coffeeBrewerClient.beans, 'list'>;
+  sessions: Pick<typeof coffeeBrewerClient.sessions, 'list' | 'recordResult'>;
 }
 
 /** Props for {@link SessionHistory}. */
@@ -183,177 +193,153 @@ const FilterPanel: React.FC<FilterPanelProps> = ({ form, updateField, onReset })
   </Paper>
 );
 
-/** Props for {@link SessionChips}. */
-interface SessionChipsProps {
-  /** The session whose chips to render. */
-  session: BrewingSession;
-}
-
-/** The ratio / rating / dose chips shown for a single session. */
-const SessionChips: React.FC<SessionChipsProps> = ({ session }) => (
-  <Stack direction="row" spacing={1} sx={{ mt: 0.5 }} flexWrap="wrap">
-    <Chip
-      label={formatRatio(session.coffeeGrams, session.waterGrams, session.coffeeRatio)}
-      color="primary"
-      size="small"
-    />
-    <Chip label={formatRating(session.rating)} color="info" size="small" />
-    <Chip
-      label={`${session.coffeeGrams}g : ${session.waterGrams}g`}
-      size="small"
-    />
-  </Stack>
-);
-
 /** Props for {@link SessionCard}. */
 interface SessionCardProps {
-  /** The session this card represents. */
-  session: BrewingSession;
-  /** Duplicates the session by id. */
-  onDuplicate: (id: string) => void;
+  session: SessionListItem;
+  household: Household;
+  /** Saves a rating; the rest of the result is kept. */
+  onRate: (session: SessionListItem, ratings: Ratings) => void;
 }
 
-/** A single session row: method, chips, tasting notes and a Duplicate action. */
-const SessionCard: React.FC<SessionCardProps> = ({ session, onDuplicate }) => (
-  <Paper elevation={1} sx={{ p: 2 }}>
-    <Stack
-      direction={{ xs: 'column', sm: 'row' }}
-      justifyContent="space-between"
-      alignItems={{ xs: 'flex-start', sm: 'center' }}
-      spacing={1}
-    >
-      <Box>
-        <Typography variant="subtitle1">
-          {methodLabel(session.brewingMethod)}
-        </Typography>
-        <SessionChips session={session} />
-        {session.tastingNotes && (
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            {session.tastingNotes}
-          </Typography>
-        )}
-      </Box>
-      <Button
-        variant="outlined"
-        size="small"
-        onClick={() => void onDuplicate(session.id)}
-      >
-        Duplicate
-      </Button>
-    </Stack>
-  </Paper>
-);
+type Ratings = Partial<Pick<BrewingSession, 'rating' | 'secondRating'>>;
 
-/** Props for {@link SessionList}. */
-interface SessionListProps {
-  /** Whether the list is still loading. */
-  loading: boolean;
-  /** The sessions on the current page. */
-  sessions: BrewingSession[];
-  /** The total number of sessions matching the filters. */
-  total: number;
-  /** The current zero-based page index. */
-  page: number;
-  /** Duplicates a session by id. */
-  onDuplicate: (id: string) => void;
-  /** Moves to the previous page. */
-  onPrev: () => void;
-  /** Moves to the next page. */
-  onNext: () => void;
+/** What was said about a brew, in the order it is read back. */
+function notesOf(session: SessionListItem): [string, string][] {
+  const notes: [string, string | null][] = [
+    ['Taste', session.tastingNotes],
+    ['Feedback', session.feedback],
+    ['Next time', session.suggestions],
+  ];
+  return notes.filter((note): note is [string, string] => note[1] !== null);
 }
 
-/**
- * The sessions result list: a spinner while loading, an empty-state hint, or a
- * page summary, one {@link SessionCard} per session, and the paging controls.
- */
-const SessionList: React.FC<SessionListProps> = ({
-  loading,
-  sessions,
-  total,
-  page,
-  onDuplicate,
-  onPrev,
-  onNext,
-}) => {
-  if (loading) {
-    return (
-      <Box display="flex" justifyContent="center" py={4}>
-        <CircularProgress />
-      </Box>
-    );
-  }
-  if (sessions.length === 0) {
-    return <Alert severity="info">No sessions match your filters yet.</Alert>;
-  }
+/** One brew: when, what, how it was made, how it turned out. */
+const SessionCard: React.FC<SessionCardProps> = ({ session, household, onRate }) => {
+  const [rating, setRating] = useState(false);
+  const [first = 'Rating', second] = household.length === 2 ? household : [];
   return (
-    <Stack spacing={2}>
-      <Typography variant="body2" color="text.secondary">
-        {pageSummary(total, page, sessions.length)}
+    <Paper component="article" aria-label={`${session.beanName}, ${formatBrewedAt(session.createdAt)}`} sx={{ p: 2 }}>
+      <Typography variant="body2" color="primary" fontWeight={600}>
+        {formatBrewedAt(session.createdAt)}
+        {session.brewedBy && ` · brewed by ${session.brewedBy}`}
       </Typography>
-      {sessions.map((session) => (
-        <SessionCard key={session.id} session={session} onDuplicate={onDuplicate} />
-      ))}
-
-      <Stack direction="row" spacing={2} justifyContent="space-between">
-        <Button
-          variant="outlined"
-          disabled={!hasPrevPage(page)}
-          onClick={onPrev}
-        >
-          Previous
-        </Button>
-        <Button
-          variant="outlined"
-          disabled={!hasNextPage(total, page)}
-          onClick={onNext}
-        >
-          Next
-        </Button>
+      <Typography variant="h6" component="h3">
+        {session.beanName}
+      </Typography>
+      <Typography variant="body2">
+        {methodLabel(session.brewingMethod)} · {session.grinderName}, grind {session.grindSetting}
+        {session.waterTempCelsius !== null && ` · ${session.waterTempCelsius} °C`}
+        {session.brewTimeSeconds !== null && ` · ${formatBrewTime(session.brewTimeSeconds)}`}
+      </Typography>
+      <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1} sx={{ my: 1 }}>
+        {session.inProgress && <Chip label="In progress" color="primary" size="small" />}
+        <Chip label={second ? `${first} ${formatRating(session.rating)}` : formatRating(session.rating)} size="small" />
+        {second && <Chip label={`${second} ${formatRating(session.secondRating)}`} size="small" />}
+        <Chip
+          label={`${session.coffeeGrams} g : ${session.waterGrams} g · ${formatRatio(
+            session.coffeeGrams,
+            session.waterGrams,
+            session.coffeeRatio
+          )}`}
+          size="small"
+        />
       </Stack>
-    </Stack>
+      {notesOf(session).map(([label, note]) => (
+        <Typography key={label} variant="body2" color="text.secondary">
+          {label}: {note}
+        </Typography>
+      ))}
+      {session.inProgress ? (
+        <Button href="/brew" variant="contained" sx={{ mt: 1, minHeight: 48 }}>
+          Finish this brew
+        </Button>
+      ) : (
+        <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+          <Button href={brewAgainHref(session)} variant="outlined" sx={{ minHeight: 48 }}>
+            Brew again ({session.coffeeGrams} g)
+          </Button>
+          <Button aria-expanded={rating} onClick={() => setRating(!rating)} sx={{ minHeight: 48 }}>
+            {rating ? 'Done' : session.rating === null ? 'Rate' : 'Change rating'}
+          </Button>
+        </Stack>
+      )}
+      {rating && (
+        <Stack spacing={2} sx={{ mt: 2 }}>
+          <RatingPicker
+            label={first}
+            value={session.rating ?? undefined}
+            onChange={(value) => onRate(session, { rating: value ?? null })}
+          />
+          {second && (
+            <RatingPicker
+              label={second}
+              value={session.secondRating ?? undefined}
+              onChange={(value) => onRate(session, { secondRating: value ?? null })}
+            />
+          )}
+        </Stack>
+      )}
+    </Paper>
   );
 };
 
 /**
- * Brewing-session history with filter, search and duplicate, wired through the
- * injected typed client (`coffeeBrewerClient.sessions`). Pure logic (param
- * building, paging, formatting) lives in `lib/sessions/history.ts`; this
- * component is the MUI shell that wires it together.
+ * Brewing-session history: find a brew, see which grind suits a bean, rate a
+ * brew after tasting it, or brew it again.
  */
-export function SessionHistory({
-  client = coffeeBrewerClient.sessions,
-}: SessionHistoryProps) {
+export function SessionHistory({ client = coffeeBrewerClient }: SessionHistoryProps) {
   const [form, setForm] = useState<SessionFilterForm>(emptyFilterForm());
+  const [showFilters, setShowFilters] = useState(false);
   const [page, setPage] = useState(0);
-  const [sessions, setSessions] = useState<BrewingSession[]>([]);
+  const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [total, setTotal] = useState(0);
+  const [beans, setBeans] = useState<CoffeeBean[]>([]);
+  const [beanBrews, setBeanBrews] = useState<SessionListItem[]>([]);
+  const [household, setHousehold] = useState<Household>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const response = await client.list(buildListParams(form, page));
-    if (response.error) {
-      setError(response.error);
-      setSessions([]);
-      setTotal(0);
-    } else {
-      setError(null);
-      setSessions(response.data?.items ?? []);
-      setTotal(response.data?.total ?? 0);
-    }
-    setLoading(false);
+  useEffect(() => {
+    let current = true;
+    const load = async () => {
+      setLoading(true);
+      const response = await client.sessions.list(buildListParams(form, page));
+      // A slower, older request must not overwrite a newer one.
+      if (current) {
+        setError(response.error ?? null);
+        setSessions(response.data?.items ?? []);
+        setTotal(response.data?.total ?? 0);
+        setLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      current = false;
+    };
   }, [client, form, page]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    setHousehold(readHousehold());
+    void client.beans.list({ limit: 100 }).then((response) => setBeans(response.data?.items ?? []));
+  }, [client]);
 
-  const updateField = <K extends keyof SessionFilterForm>(
-    key: K,
-    value: SessionFilterForm[K],
-  ) => {
+  useEffect(() => {
+    setBeanBrews([]);
+    if (form.beanId === '') {
+      return undefined;
+    }
+    let current = true;
+    void client.sessions.list({ beanId: form.beanId, limit: 100 }).then((response) => {
+      if (current) {
+        setBeanBrews(response.data?.items ?? []);
+      }
+    });
+    return () => {
+      current = false;
+    };
+  }, [client, form.beanId]);
+
+  const updateField = <K extends keyof SessionFilterForm>(key: K, value: SessionFilterForm[K]) => {
     // Any filter change resets to the first page so results stay coherent.
     setPage(0);
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -364,55 +350,108 @@ export function SessionHistory({
     setForm(emptyFilterForm());
   };
 
-  const handleDuplicate = async (id: string) => {
-    setNotice(null);
-    const response = await client.duplicate(id);
-    if (response.error) {
-      setError(response.error);
-      return;
+  const rate = async (session: SessionListItem, ratings: Ratings) => {
+    const { waterTempCelsius, brewTimeSeconds, rating, secondRating, tastingNotes, feedback, suggestions } = session;
+    const response = await client.sessions.recordResult(session.id, {
+      waterTempCelsius,
+      brewTimeSeconds,
+      rating,
+      secondRating,
+      tastingNotes,
+      feedback,
+      suggestions,
+      ...ratings,
+    });
+    setError(response.error ?? null);
+    if (!response.error) {
+      const apply = (rows: SessionListItem[]) =>
+        rows.map((row) => (row.id === session.id ? { ...row, ...ratings } : row));
+      setSessions(apply);
+      setBeanBrews(apply);
     }
-    setError(null);
-    setNotice('Session duplicated. The recipe was re-brewed and inventory updated.');
-    // Reflect the new session (and the decremented inventory) by reloading.
-    await load();
   };
+
+  const filterCount = activeFilterCount(form);
 
   return (
     <Box>
-      <Typography variant="h4" gutterBottom sx={{ color: '#8B4513', fontWeight: 600 }}>
-        Brewing Session History
-      </Typography>
-      <Typography variant="body1" color="text.secondary" paragraph>
-        Browse your past brews newest-first. Filter and search to find a recipe,
-        then duplicate it to brew it again.
+      <Typography variant="h4" component="h1" gutterBottom color="primary" fontWeight={600}>
+        History
       </Typography>
 
+      {beans.length > 0 && (
+        <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1} role="group" aria-label="Bean" sx={{ mb: 2 }}>
+          {beans.map((bean) => (
+            <Chip
+              key={bean.id}
+              label={bean.name}
+              color={bean.id === form.beanId ? 'primary' : 'default'}
+              aria-pressed={bean.id === form.beanId}
+              onClick={() => updateField('beanId', bean.id === form.beanId ? '' : bean.id)}
+              sx={{ height: 44, borderRadius: 22 }}
+            />
+          ))}
+        </Stack>
+      )}
+      {form.beanId !== '' && <GrindChart sessions={beanBrews} />}
+
+      <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1} role="group" aria-label="When" sx={{ mb: 2 }}>
+        {PERIOD_OPTIONS.map(({ value, label }) => (
+          <Chip
+            key={value}
+            label={label}
+            color={value === form.period ? 'primary' : 'default'}
+            aria-pressed={value === form.period}
+            onClick={() => updateField('period', value)}
+            sx={{ height: 44, borderRadius: 22 }}
+          />
+        ))}
+        <Button aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}>
+          {filterCount > 0 ? `Filters (${filterCount})` : 'Filters'}
+        </Button>
+      </Stack>
+      {showFilters && <FilterPanel form={form} updateField={updateField} onReset={resetFilters} />}
+
       {error && (
-        <Alert severity="error" sx={{ mb: 2 }} role="alert">
+        <Alert severity="error" sx={{ mb: 2 }}>
           {error}
         </Alert>
       )}
-      {notice && (
-        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice(null)}>
-          {notice}
+
+      {loading && sessions.length === 0 && (
+        <Box display="flex" justifyContent="center" py={4}>
+          <CircularProgress />
+        </Box>
+      )}
+      {!loading && !error && sessions.length === 0 && (
+        <Alert severity="info">
+          {isFiltered(form) ? (
+            'No brews match these filters.'
+          ) : (
+            <>
+              No brews yet. <Link href="/brew">Start your first one</Link>
+            </>
+          )}
         </Alert>
       )}
-
-      <FilterPanel form={form} updateField={updateField} onReset={resetFilters} />
-
-      <Typography variant="h6" gutterBottom sx={{ color: 'primary.main' }}>
-        Sessions
-      </Typography>
-
-      <SessionList
-        loading={loading}
-        sessions={sessions}
-        total={total}
-        page={page}
-        onDuplicate={handleDuplicate}
-        onPrev={() => setPage((p) => Math.max(0, p - 1))}
-        onNext={() => setPage((p) => p + 1)}
-      />
+      {sessions.length > 0 && (
+        <Stack spacing={2}>
+          <Typography variant="body2" color="text.secondary">
+            {pageSummary(total, page, sessions.length)}
+          </Typography>
+          {sessions.map((session) => (
+            <SessionCard key={session.id} session={session} household={household} onRate={rate} />
+          ))}
+          <Stack direction="row" spacing={2} justifyContent="space-between">
+            <Button variant="outlined" disabled={!hasPrevPage(page)} onClick={() => setPage(page - 1)}>
+              Previous
+            </Button>
+            <Button variant="outlined" disabled={!hasNextPage(total, page)} onClick={() => setPage(page + 1)}>
+              Next
+            </Button>
+          </Stack>
+        </Stack>
+      )}
     </Box>
   );
 }

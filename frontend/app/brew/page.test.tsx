@@ -22,7 +22,7 @@ describe('BrewPage', () => {
     render(<BrewPage />);
 
     expect(
-      screen.getByRole('heading', { name: 'Coffee Brewing Tracker' })
+      screen.getByRole('heading', { name: 'Brew' })
     ).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByText(UNREACHABLE_MESSAGE)).toBeInTheDocument()

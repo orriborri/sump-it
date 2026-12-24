@@ -2,20 +2,22 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { brewAgainHref } from '@/lib/brew/recipe';
+import { makeSession } from '@/test/fixtures';
 import { BeanManager, type BeanClient } from './BeanManager';
 import type {
   ApiResponse,
   ListParams,
 } from '@/lib/trpc/client';
 import type {
+  ActiveBean,
   BeanUsageRecord,
-  CoffeeBean,
   CreateCoffeeBeanRequest,
 } from '@/lib/api/types';
 
 const NOW = () => new Date('2026-06-15T12:00:00Z');
 
-function makeBean(overrides: Partial<CoffeeBean> = {}): CoffeeBean {
+function makeBean(overrides: Partial<ActiveBean> = {}): ActiveBean {
   return {
     id: 'bean-1',
     name: 'Ethiopia Yirgacheffe',
@@ -28,6 +30,7 @@ function makeBean(overrides: Partial<CoffeeBean> = {}): CoffeeBean {
     isActive: true,
     createdAt: '2026-06-02T00:00:00Z',
     updatedAt: '2026-06-02T00:00:00Z',
+    lastBrew: null,
     ...overrides,
   };
 }
@@ -46,7 +49,7 @@ function makeClient(overrides: Partial<BeanClient> = {}): BeanClient {
     create: (_data: CreateCoffeeBeanRequest) => ok(makeBean()),
     update: (_id: string, _data: CreateCoffeeBeanRequest) => ok(makeBean()),
     delete: (_id: string) => ok(undefined),
-    getActive: () => ok<CoffeeBean[]>([]),
+    getActive: () => ok<ActiveBean[]>([]),
     getUsage: (_id: string) => ok<BeanUsageRecord[]>([]),
     ...overrides,
   };
@@ -78,14 +81,14 @@ describe('BeanManager', () => {
     render(<BeanManager client={makeClient()} now={NOW} />);
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByText('No active beans. Add your first bag.')).toBeInTheDocument()
+      expect(screen.getByText('No beans yet. Add your first bag.')).toBeInTheDocument()
     );
   });
 
   it('opens the add dialog from the empty-state action', async () => {
     const user = userEvent.setup();
     render(<BeanManager client={makeClient()} now={NOW} />);
-    await waitFor(() => screen.getByText('No active beans. Add your first bag.'));
+    await waitFor(() => screen.getByText('No beans yet. Add your first bag.'));
 
     await user.click(screen.getByRole('button', { name: 'Add bean from empty state' }));
 
@@ -97,7 +100,7 @@ describe('BeanManager', () => {
     const client = makeClient({ getActive: () => Promise.resolve({}) });
     render(<BeanManager client={client} now={NOW} />);
     await waitFor(() =>
-      expect(screen.getByText('No active beans. Add your first bag.')).toBeInTheDocument()
+      expect(screen.getByText('No beans yet. Add your first bag.')).toBeInTheDocument()
     );
   });
 
@@ -156,6 +159,25 @@ describe('BeanManager', () => {
     expect(screen.getByText(/Not tracked/)).toBeInTheDocument();
   });
 
+  it('shows how a bean was last brewed and links to brewing it', async () => {
+    const lastBrew = makeSession({ coffeeGrams: 15, waterGrams: 240, grindSetting: 24, rating: 8.5 });
+    const beans = [
+      makeBean({ id: 'b1', name: 'Konga', remainingGrams: 31, lastBrew }),
+      makeBean({ id: 'b2', name: 'Unrated', lastBrew: { ...lastBrew, rating: null } }),
+      makeBean({ id: 'b3', name: 'New bag' }),
+    ];
+    render(<BeanManager client={makeClient({ getActive: () => Promise.resolve({ data: beans }) })} now={NOW} />);
+
+    const konga = within(await screen.findByRole('article', { name: 'Konga' }));
+    expect(konga.getByText(/2 brews left/)).toBeInTheDocument();
+    expect(konga.getByText('Last: V60 · 15 g : 240 g · 1:16.0 · grind 24 · rated 8.5')).toBeInTheDocument();
+    expect(konga.getByRole('link', { name: 'Brew this' })).toHaveAttribute('href', brewAgainHref(lastBrew));
+    expect(within(screen.getByRole('article', { name: 'Unrated' })).queryByText(/rated \d/)).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole('article', { name: 'New bag' })).getByRole('link', { name: 'Brew this' })
+    ).toHaveAttribute('href', '/brew?beanId=b3');
+  });
+
   it('adds a bean through the dialog', async () => {
     const user = userEvent.setup();
     const create = vi.fn((_data: CreateCoffeeBeanRequest) =>
@@ -163,14 +185,14 @@ describe('BeanManager', () => {
     );
     // First load empty, then after create one bean so loadBeans re-runs.
     const getActive = vi
-      .fn<() => Promise<ApiResponse<CoffeeBean[]>>>()
+      .fn<() => Promise<ApiResponse<ActiveBean[]>>>()
       .mockResolvedValueOnce({ data: [] })
       .mockResolvedValueOnce({ data: [makeBean({ name: 'Colombia' })] });
     const client = makeClient({ create, getActive });
 
     render(<BeanManager client={client} now={NOW} />);
     await waitFor(() =>
-      expect(screen.getByText('No active beans. Add your first bag.')).toBeInTheDocument()
+      expect(screen.getByText('No beans yet. Add your first bag.')).toBeInTheDocument()
     );
 
     await user.click(screen.getByRole('button', { name: 'Add Bean' }));
@@ -187,11 +209,11 @@ describe('BeanManager', () => {
     const create = vi.fn((_data: CreateCoffeeBeanRequest) =>
       Promise.resolve({ data: makeBean() })
     );
-    const getActive = vi.fn<() => Promise<ApiResponse<CoffeeBean[]>>>()
+    const getActive = vi.fn<() => Promise<ApiResponse<ActiveBean[]>>>()
       .mockResolvedValue({ data: [] });
 
     render(<BeanManager client={makeClient({ create, getActive })} now={NOW} />);
-    await waitFor(() => screen.getByText('No active beans. Add your first bag.'));
+    await waitFor(() => screen.getByText('No beans yet. Add your first bag.'));
 
     await user.click(screen.getByRole('button', { name: 'Add Bean' }));
     await user.click(screen.getByRole('checkbox', { name: 'Add many beans' }));
@@ -214,7 +236,7 @@ describe('BeanManager', () => {
     const create = vi.fn();
     const client = makeClient({ create });
     render(<BeanManager client={client} now={NOW} />);
-    await waitFor(() => screen.getByText('No active beans. Add your first bag.'));
+    await waitFor(() => screen.getByText('No beans yet. Add your first bag.'));
 
     await user.click(screen.getByRole('button', { name: 'Add Bean' }));
     // Leave the required name empty.
@@ -231,7 +253,7 @@ describe('BeanManager', () => {
       create: () => Promise.resolve({ error: 'Roast date cannot be in the future' }),
     });
     render(<BeanManager client={client} now={NOW} />);
-    await waitFor(() => screen.getByText('No active beans. Add your first bag.'));
+    await waitFor(() => screen.getByText('No beans yet. Add your first bag.'));
 
     await user.click(screen.getByRole('button', { name: 'Add Bean' }));
     await fillForm(user);
@@ -282,7 +304,7 @@ describe('BeanManager', () => {
     const user = userEvent.setup();
     const del = vi.fn((_id: string) => Promise.resolve({ data: undefined }));
     const getActive = vi
-      .fn<() => Promise<ApiResponse<CoffeeBean[]>>>()
+      .fn<() => Promise<ApiResponse<ActiveBean[]>>>()
       .mockResolvedValueOnce({ data: [makeBean()] })
       .mockResolvedValueOnce({ data: [] });
     const client = makeClient({ getActive, delete: del });
@@ -292,7 +314,7 @@ describe('BeanManager', () => {
     await user.click(screen.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(del).toHaveBeenCalledWith('bean-1'));
     await waitFor(() =>
-      expect(screen.getByText('No active beans. Add your first bag.')).toBeInTheDocument()
+      expect(screen.getByText('No beans yet. Add your first bag.')).toBeInTheDocument()
     );
   });
 

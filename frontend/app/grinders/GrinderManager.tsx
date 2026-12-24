@@ -15,6 +15,10 @@ import {
   Button,
   Chip,
   CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   FormControl,
   InputLabel,
   MenuItem,
@@ -213,8 +217,8 @@ interface GrinderListItemProps {
   grinder: Grinder;
   /** Starts editing the given grinder. */
   onEdit: (grinder: Grinder) => void;
-  /** Deletes the given grinder by id. */
-  onDelete: (id: string) => void;
+  /** Deletes the given grinder from the list, after asking. */
+  onDelete: (grinder: Grinder) => void;
 }
 
 /** A single grinder row: details on the left, Edit/Remove actions on the right. */
@@ -239,7 +243,7 @@ const GrinderListItem: React.FC<GrinderListItemProps> = ({ grinder, onEdit, onDe
           variant="outlined"
           color="error"
           size="small"
-          onClick={() => void onDelete(grinder.id)}
+          onClick={() => onDelete(grinder)}
         >
           Remove
         </Button>
@@ -256,8 +260,8 @@ interface GrinderListProps {
   grinders: Grinder[];
   /** Starts editing the given grinder. */
   onEdit: (grinder: Grinder) => void;
-  /** Deletes the given grinder by id. */
-  onDelete: (id: string) => void;
+  /** Deletes the given grinder from the list, after asking. */
+  onDelete: (grinder: Grinder) => void;
 }
 
 /**
@@ -304,6 +308,7 @@ export function GrinderManager({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<GrinderFormState>(emptyGrinderForm());
   const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState<Grinder | null>(null);
 
   const loadGrinders = useCallback(async () => {
     setLoading(true);
@@ -364,7 +369,8 @@ export function GrinderManager({
     await loadGrinders();
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async ({ id }: Grinder) => {
+    setRemoving(null);
     const response = await client.delete(id);
     if (response.error) {
       setError(response.error);
@@ -406,8 +412,25 @@ export function GrinderManager({
         loading={loading}
         grinders={grinders}
         onEdit={startEdit}
-        onDelete={handleDelete}
+        onDelete={setRemoving}
       />
+
+      <Dialog open={removing !== null} onClose={() => setRemoving(null)}>
+        {removing && (
+          <>
+            <DialogTitle>
+              Remove {removing.brand} {removing.model}?
+            </DialogTitle>
+            <DialogContent>You can’t brew with it again, but its past brews stay in History.</DialogContent>
+            <DialogActions>
+              <Button onClick={() => setRemoving(null)}>Keep it</Button>
+              <Button color="error" onClick={() => void handleDelete(removing)}>
+                Remove grinder
+              </Button>
+            </DialogActions>
+          </>
+        )}
+      </Dialog>
     </Box>
   );
 }

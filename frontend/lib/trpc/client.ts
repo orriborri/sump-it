@@ -7,7 +7,9 @@
 // those generated types end to end, so there is no `any` in the contract.
 
 import type {
+  ActiveBean,
   BeanUsageRecord,
+  BrewResultRequest,
   BrewingSession,
   CoffeeBean,
   CreateBrewingSessionRequest,
@@ -15,7 +17,9 @@ import type {
   CreateGrinderRequest,
   ErrorResponse,
   Grinder,
+  MethodRecipe,
   PaginatedResponse,
+  SessionListItem,
 } from '../api/types';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
@@ -42,11 +46,17 @@ export interface SessionListParams extends ListParams {
   grinderType?: string;
   brewingMethod?: string;
   ratingMin?: number;
+  beanId?: string;
+  /** ISO instant; brews at or after it. */
+  brewedFrom?: string;
+  /** ISO instant; brews strictly before it. */
+  brewedBefore?: string;
+  inProgress?: boolean;
   /** Free-text search across bean name, origin, grinder brand, tasting notes. */
   q?: string;
 }
 
-function buildQuery(params?: Record<string, string | number | undefined>): string {
+function buildQuery(params?: Record<string, string | number | boolean | undefined>): string {
   /* v8 ignore start -- coverage: defensive guard. Every caller (the `list`
      methods) passes an explicit object, so `buildQuery()` with no argument is
      unreachable through the public client; the guard only protects a future
@@ -116,6 +126,10 @@ export async function apiFetch<T>(
 
 /** Typed client grouped by resource. Mirrors the backend REST routes. */
 export const coffeeBrewerClient = {
+  methods: {
+    list: () => apiFetch<MethodRecipe[]>('/methods'),
+  },
+
   beans: {
     list: (params?: ListParams) =>
       apiFetch<PaginatedResponse<CoffeeBean>>(
@@ -141,7 +155,7 @@ export const coffeeBrewerClient = {
         method: 'DELETE',
       }),
 
-    getActive: () => apiFetch<CoffeeBean[]>('/beans/active'),
+    getActive: () => apiFetch<ActiveBean[]>('/beans/active'),
 
     getUsage: (id: string) => apiFetch<BeanUsageRecord[]>(`/beans/${id}/usage`),
   },
@@ -174,7 +188,7 @@ export const coffeeBrewerClient = {
 
   sessions: {
     list: (params?: SessionListParams) =>
-      apiFetch<PaginatedResponse<BrewingSession>>(
+      apiFetch<PaginatedResponse<SessionListItem>>(
         `/sessions${buildQuery({
           page: params?.page,
           limit: params?.limit,
@@ -185,6 +199,10 @@ export const coffeeBrewerClient = {
           grinderType: params?.grinderType,
           brewingMethod: params?.brewingMethod,
           ratingMin: params?.ratingMin,
+          beanId: params?.beanId,
+          brewedFrom: params?.brewedFrom,
+          brewedBefore: params?.brewedBefore,
+          inProgress: params?.inProgress,
           q: params?.q,
         })}`
       ),
@@ -193,6 +211,19 @@ export const coffeeBrewerClient = {
       apiFetch<BrewingSession>('/sessions', {
         method: 'POST',
         body: JSON.stringify(data),
+      }),
+
+    /** Record or revise the result of a brew; closes it if it was in progress. */
+    recordResult: (id: string, data: BrewResultRequest) =>
+      apiFetch<BrewingSession>(`/sessions/${id}/result`, {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      }),
+
+    /** Remove a brew and return its coffee to the bean. */
+    delete: (id: string) =>
+      apiFetch<void>(`/sessions/${id}`, {
+        method: 'DELETE',
       }),
 
     duplicate: (id: string) =>
