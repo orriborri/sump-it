@@ -274,7 +274,7 @@ async fn active_list_excludes_soft_deleted_and_empty_bags() {
         .await
         .expect("active list")
         .into_iter()
-        .map(|b| b.id)
+        .map(|b| b.bean.id)
         .collect();
 
     assert!(

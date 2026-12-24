@@ -181,3 +181,17 @@ uses the row that is current and held at commit time, closing the TOCTOU window.
 
 **ADR:** none - this is a concurrency correctness fix within the existing
 transactional pattern. No new architectural pattern is introduced.
+
+## 2026-12-24 — Design review ideas
+
+**Source:** User request in a coding session.
+
+**Request:** Implement all 20 ideas from a design review of the brew, beans,
+grinders and history pages.
+
+**Clarifications and decisions:** The vertical stepper stays the default; brewing
+in one sentence is an optional view. Overlapping ideas share one control. The
+work builds on the grinder soft delete in
+[PR #213](https://github.com/orriborri/sump-it/pull/213). See
+[ADR 0004](adr/0004-serve-recipe-limits.md) and
+[ADR 0005](adr/0005-brew-lifecycle.md).

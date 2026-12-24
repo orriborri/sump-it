@@ -307,6 +307,13 @@ pub struct BrewingSession {
     pub suggestions: Option<String>,
     pub is_template: bool,
 
+    /// The brew has started but its result has not been recorded yet.
+    pub in_progress: bool,
+    /// Who brewed it, as typed on the device; there are no accounts.
+    pub brewed_by: Option<String>,
+    /// The second drinker's rating, on the same scale as `rating`.
+    pub second_rating: Option<f32>,
+
     // Calculated field
     pub coffee_ratio: Option<f32>,
 
@@ -348,6 +355,9 @@ impl BrewingSession {
             suggestions: None,
             // A duplicate is a concrete brew to log, never a template.
             is_template: false,
+            in_progress: false,
+            brewed_by: None,
+            second_rating: None,
         }
     }
 }
@@ -399,6 +409,53 @@ pub struct CreateBrewingSessionRequest {
     pub feedback: Option<String>,
     pub suggestions: Option<String>,
     pub is_template: bool,
+
+    // Defaulted so clients that predate these fields can still log a brew.
+    #[serde(default)]
+    pub in_progress: bool,
+    #[serde(default)]
+    #[validate(length(max = 50))]
+    pub brewed_by: Option<String>,
+    #[serde(default)]
+    pub second_rating: Option<f32>,
+}
+
+/// The outcome of a brew. Replaces every result field and closes the brew if
+/// it was in progress; the recipe itself is never changed.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BrewResultRequest {
+    pub water_temp_celsius: Option<i32>,
+    pub brew_time_seconds: Option<i32>,
+    pub rating: Option<f32>,
+    pub second_rating: Option<f32>,
+    pub tasting_notes: Option<String>,
+    pub feedback: Option<String>,
+    pub suggestions: Option<String>,
+}
+
+/// A brew as listed in history, with the names a person recognises it by.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SessionListItem {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub session: BrewingSession,
+    pub bean_name: String,
+    pub roast_date: NaiveDate,
+    pub grinder_name: String,
+}
+
+/// A bean that can be brewed now, with the most recent brew made from it.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ActiveBean {
+    #[serde(flatten)]
+    pub bean: CoffeeBean,
+    pub last_brew: Option<BrewingSession>,
 }
 
 impl CreateBrewingSessionRequest {
@@ -444,6 +501,9 @@ pub fn apply_notes_to_session(
     session.feedback = request.feedback.clone();
     session.suggestions = request.suggestions.clone();
     session.is_template = request.is_template;
+    session.in_progress = request.in_progress;
+    session.brewed_by = request.brewed_by.clone();
+    session.second_rating = request.second_rating;
     session
 }
 
@@ -458,6 +518,11 @@ pub struct SessionFilter {
     pub grinder_type: Option<GrinderType>,
     pub brewing_method: Option<BrewingMethod>,
     pub rating_min: Option<f32>,
+    pub bean_id: Option<Uuid>,
+    pub brewed_from: Option<DateTime<Utc>>,
+    /// Exclusive, so adjoining ranges never share a brew.
+    pub brewed_before: Option<DateTime<Utc>>,
+    pub in_progress: Option<bool>,
     pub limit: Option<i32>,
     pub offset: Option<i32>,
 }
@@ -471,6 +536,10 @@ impl Default for SessionFilter {
             grinder_type: None,
             brewing_method: None,
             rating_min: None,
+            bean_id: None,
+            brewed_from: None,
+            brewed_before: None,
+            in_progress: None,
             limit: Some(50),
             offset: Some(0),
         }
@@ -586,6 +655,9 @@ mod tests {
             feedback: Some("Great".to_string()),
             suggestions: Some("None".to_string()),
             is_template: false,
+            in_progress: false,
+            brewed_by: None,
+            second_rating: None,
             coffee_ratio: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -857,6 +929,9 @@ mod tests {
             feedback: Some("Even extraction".to_string()),
             suggestions: Some("Grind one step finer".to_string()),
             is_template: true,
+            in_progress: false,
+            brewed_by: None,
+            second_rating: None,
         }
     }
 
@@ -903,6 +978,9 @@ mod tests {
             feedback: None,
             suggestions: None,
             is_template: false,
+            in_progress: false,
+            brewed_by: None,
+            second_rating: None,
             ..base
         };
 
@@ -925,6 +1003,9 @@ mod tests {
             feedback: None,
             suggestions: None,
             is_template: false,
+            in_progress: false,
+            brewed_by: None,
+            second_rating: None,
             ..sample_create_request()
         };
         let base = sample_session(18.0, 36.0); // starts with Some(..) notes

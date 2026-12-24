@@ -17,13 +17,21 @@
 //! wrapped as an ILIKE pattern (`%term%`) and bound once, then reused across
 //! the four searched columns by referencing the same placeholder.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
+use uuid::Uuid;
 
 use crate::models::{BrewingMethod, GrinderType, SessionFilter};
 // Pagination normalization lives in a single source of truth (`crate::pagination`).
 // Re-export the policy so this module (and its callers/tests) keep using the
 // same clamp rules rather than a second, divergent copy.
 pub use crate::pagination::{normalize_limit, normalize_offset, DEFAULT_LIMIT, MAX_LIMIT};
+
+/// Every column of a [`crate::models::BrewingSession`], for queries that read
+/// `brewing_sessions` on its own.
+pub const SESSION_COLUMNS: &str = "id, bean_id, grinder_id, brewing_method, grind_setting, \
+    water_temp_celsius, brew_time_seconds, coffee_grams, water_grams, \
+    rating, tasting_notes, feedback, suggestions, is_template, \
+    in_progress, brewed_by, second_rating, coffee_ratio, created_at, updated_at";
 
 /// A single value to bind to a numbered placeholder, in placeholder order.
 ///
@@ -45,6 +53,12 @@ pub enum QueryBind {
     Float(f32),
     /// An ILIKE search pattern (already wrapped as `%term%`).
     Pattern(String),
+    /// A bean id equality match.
+    Id(Uuid),
+    /// A brew-time bound (`brewing_sessions.created_at`).
+    Instant(DateTime<Utc>),
+    /// Whether the brew is still in progress.
+    Flag(bool),
     /// An integer bound used for `LIMIT`/`OFFSET`.
     Int(i64),
 }
@@ -143,6 +157,30 @@ pub fn build_predicates(
         next += 1;
     }
 
+    if let Some(bean_id) = filter.bean_id {
+        predicates.push(format!("s.bean_id = ${next}"));
+        binds.push(QueryBind::Id(bean_id));
+        next += 1;
+    }
+
+    if let Some(from) = filter.brewed_from {
+        predicates.push(format!("s.created_at >= ${next}"));
+        binds.push(QueryBind::Instant(from));
+        next += 1;
+    }
+
+    if let Some(before) = filter.brewed_before {
+        predicates.push(format!("s.created_at < ${next}"));
+        binds.push(QueryBind::Instant(before));
+        next += 1;
+    }
+
+    if let Some(in_progress) = filter.in_progress {
+        predicates.push(format!("s.in_progress = ${next}"));
+        binds.push(QueryBind::Flag(in_progress));
+        next += 1;
+    }
+
     if let Some(term) = normalize_search(search) {
         // One placeholder, reused across the four searched columns. Searching
         // is case-insensitive (ILIKE) across bean name, bean origin, grinder
@@ -172,7 +210,9 @@ pub fn list_sessions_sql(filter: &SessionFilter, search: Option<&str>) -> BuiltQ
             s.id, s.bean_id, s.grinder_id, s.brewing_method, s.grind_setting, \
             s.water_temp_celsius, s.brew_time_seconds, s.coffee_grams, s.water_grams, \
             s.rating, s.tasting_notes, s.feedback, s.suggestions, s.is_template, \
-            s.coffee_ratio, s.created_at, s.updated_at \
+            s.in_progress, s.brewed_by, s.second_rating, \
+            s.coffee_ratio, s.created_at, s.updated_at, \
+            b.name AS bean_name, b.roast_date, g.brand || ' ' || g.model AS grinder_name \
          FROM brewing_sessions s \
          JOIN coffee_beans b ON s.bean_id = b.id \
          JOIN grinders g ON s.grinder_id = g.id",
@@ -238,6 +278,10 @@ mod tests {
             grinder_type: None,
             brewing_method: None,
             rating_min: None,
+            bean_id: None,
+            brewed_from: None,
+            brewed_before: None,
+            in_progress: None,
             limit: None,
             offset: None,
         }
@@ -359,6 +403,8 @@ mod tests {
     fn build_predicates_all_filters_and_search_are_ordered_and_numbered() {
         let from = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
         let to = NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
+        let bean_id = Uuid::new_v4();
+        let instant = Utc::now();
         let filter = SessionFilter {
             bean_origin: Some("Kenya".to_string()),
             roast_date_from: Some(from),
@@ -366,6 +412,10 @@ mod tests {
             grinder_type: Some(GrinderType::BurrFlat),
             brewing_method: Some(BrewingMethod::V60),
             rating_min: Some(6.0),
+            bean_id: Some(bean_id),
+            brewed_from: Some(instant),
+            brewed_before: Some(instant),
+            in_progress: Some(false),
             limit: Some(10),
             offset: Some(5),
         };
@@ -379,7 +429,11 @@ mod tests {
                 "g.grinder_type = $4".to_string(),
                 "s.brewing_method = $5".to_string(),
                 "s.rating >= $6".to_string(),
-                "(b.name ILIKE $7 OR b.origin ILIKE $7 OR g.brand ILIKE $7 OR s.tasting_notes ILIKE $7)"
+                "s.bean_id = $7".to_string(),
+                "s.created_at >= $8".to_string(),
+                "s.created_at < $9".to_string(),
+                "s.in_progress = $10".to_string(),
+                "(b.name ILIKE $11 OR b.origin ILIKE $11 OR g.brand ILIKE $11 OR s.tasting_notes ILIKE $11)"
                     .to_string(),
             ]
         );
@@ -392,6 +446,10 @@ mod tests {
                 QueryBind::Grinder(GrinderType::BurrFlat),
                 QueryBind::Method(BrewingMethod::V60),
                 QueryBind::Float(6.0),
+                QueryBind::Id(bean_id),
+                QueryBind::Instant(instant),
+                QueryBind::Instant(instant),
+                QueryBind::Flag(false),
                 QueryBind::Pattern("%fruity%".to_string()),
             ]
         );

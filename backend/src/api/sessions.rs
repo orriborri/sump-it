@@ -16,7 +16,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::{get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use uuid::Uuid;
@@ -25,8 +25,8 @@ use validator::Validate;
 use crate::{
     api::AppState,
     models::{
-        BrewingMethod, CreateBrewingSessionRequest, ErrorResponse, GrinderType, PaginatedResponse,
-        SessionFilter,
+        BrewResultRequest, BrewingMethod, CreateBrewingSessionRequest, ErrorResponse, GrinderType,
+        PaginatedResponse, SessionFilter,
     },
     pagination::Pagination,
     services::sessions::{SaveError, SessionService},
@@ -36,7 +36,9 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list_sessions).post(create_session))
+        .route("/:id", delete(delete_session))
         .route("/:id/duplicate", post(duplicate_session))
+        .route("/:id/result", put(record_result))
 }
 
 /// Create (log) a brewing session atomically.
@@ -174,6 +176,29 @@ async fn duplicate_session(
     }
 }
 
+/// Record the result of a brew, closing it if it was in progress.
+async fn record_result(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<BrewResultRequest>,
+) -> impl IntoResponse {
+    match SessionService::new(&state.pool)
+        .record_result(id, payload)
+        .await
+    {
+        Ok(session) => Json(session).into_response(),
+        Err(err) => save_error_response(err),
+    }
+}
+
+/// Delete a brew and return its coffee to the bean.
+async fn delete_session(State(state): State<AppState>, Path(id): Path<Uuid>) -> impl IntoResponse {
+    match SessionService::new(&state.pool).delete(id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => save_error_response(err),
+    }
+}
+
 /// Query parameters for listing sessions: paging, filters and search.
 ///
 /// `limit`/`offset` map straight onto [`SessionFilter`] (and are clamped by the
@@ -192,6 +217,10 @@ struct ListParams {
     grinder_type: Option<GrinderType>,
     brewing_method: Option<BrewingMethod>,
     rating_min: Option<f32>,
+    bean_id: Option<Uuid>,
+    brewed_from: Option<chrono::DateTime<chrono::Utc>>,
+    brewed_before: Option<chrono::DateTime<chrono::Utc>>,
+    in_progress: Option<bool>,
     /// Free-text search term (`q`), matched case-insensitively across bean
     /// name, bean origin, grinder brand and tasting notes.
     q: Option<String>,
@@ -213,6 +242,10 @@ impl ListParams {
             grinder_type: self.grinder_type.clone(),
             brewing_method: self.brewing_method.clone(),
             rating_min: self.rating_min,
+            bean_id: self.bean_id,
+            brewed_from: self.brewed_from,
+            brewed_before: self.brewed_before,
+            in_progress: self.in_progress,
             limit: Some(pagination.limit),
             offset: Some(pagination.offset),
         }

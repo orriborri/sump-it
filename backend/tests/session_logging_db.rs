@@ -118,6 +118,9 @@ fn espresso_request(bean: Uuid, grinder: Uuid) -> CreateBrewingSessionRequest {
         feedback: None,
         suggestions: None,
         is_template: false,
+        in_progress: false,
+        brewed_by: None,
+        second_rating: None,
     }
 }
 

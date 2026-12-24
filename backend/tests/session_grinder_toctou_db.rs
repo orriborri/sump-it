@@ -126,6 +126,9 @@ fn pour_over_request(
         feedback: None,
         suggestions: None,
         is_template: false,
+        in_progress: false,
+        brewed_by: None,
+        second_rating: None,
     }
 }
 

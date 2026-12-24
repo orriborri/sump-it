@@ -5,10 +5,14 @@ mod beans;
 mod grinders;
 mod sessions;
 
-use axum::{http::StatusCode, response::IntoResponse, Json, Router};
+use axum::{http::StatusCode, response::IntoResponse, routing::get, Json, Router};
 use sqlx::PgPool;
 
-use crate::{models::ErrorResponse, services::WriteError};
+use crate::{
+    models::ErrorResponse,
+    recipe::{all_methods, MethodRecipe},
+    services::WriteError,
+};
 
 /// Application state shared across all routes.
 ///
@@ -28,7 +32,13 @@ pub fn router(pool: PgPool) -> Router {
         .nest("/beans", beans::router())
         .nest("/grinders", grinders::router())
         .nest("/sessions", sessions::router())
+        .route("/methods", get(list_methods))
         .with_state(state)
+}
+
+/// Serve the recipe table that [`crate::recipe::validate`] enforces.
+async fn list_methods() -> Json<Vec<MethodRecipe>> {
+    Json(all_methods())
 }
 
 /// Maps a bean/grinder [`WriteError`] to its HTTP response. This is the single

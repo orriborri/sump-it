@@ -139,6 +139,9 @@ async fn retiring_grinder_preserves_session_and_bean_history() {
             feedback: None,
             suggestions: None,
             is_template: false,
+            in_progress: false,
+            brewed_by: None,
+            second_rating: None,
         })
         .await
         .expect("log brew session");

@@ -3,13 +3,18 @@
 //! `create_bean`/`update_bean` own the bean write invariants (see
 //! [`crate::services::WriteError`]).
 
+use std::collections::HashMap;
+
 use anyhow::{Context, Result};
 use chrono::Utc;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::models::{BeanUsageRecord, CoffeeBean, CreateCoffeeBeanRequest};
+use crate::models::{
+    ActiveBean, BeanUsageRecord, BrewingSession, CoffeeBean, CreateCoffeeBeanRequest,
+};
 use crate::services::{validate_write, WriteError};
+use crate::session_query::SESSION_COLUMNS;
 
 /// Service for managing coffee beans
 pub struct BeanService<'a> {
@@ -198,8 +203,9 @@ impl<'a> BeanService<'a> {
         Ok(result.rows_affected() > 0)
     }
 
-    /// Get only active beans with remaining quantity > 0
-    pub async fn get_active_beans(&self) -> Result<Vec<CoffeeBean>> {
+    /// Get only active beans with remaining quantity > 0, each with the most
+    /// recent brew made from it.
+    pub async fn get_active_beans(&self) -> Result<Vec<ActiveBean>> {
         let beans = sqlx::query_as::<_, CoffeeBean>(
             r#"
             SELECT 
@@ -216,7 +222,25 @@ impl<'a> BeanService<'a> {
         .await
         .context("Failed to fetch active beans")?;
 
-        Ok(beans)
+        let latest = format!(
+            "SELECT DISTINCT ON (bean_id) {SESSION_COLUMNS} FROM brewing_sessions
+             ORDER BY bean_id, created_at DESC, id DESC"
+        );
+        let mut last_brews: HashMap<Uuid, BrewingSession> = sqlx::query_as(&latest)
+            .fetch_all(self.pool)
+            .await
+            .context("Failed to fetch the last brew of each bean")?
+            .into_iter()
+            .map(|session: BrewingSession| (session.bean_id, session))
+            .collect();
+
+        Ok(beans
+            .into_iter()
+            .map(|bean| ActiveBean {
+                last_brew: last_brews.remove(&bean.id),
+                bean,
+            })
+            .collect())
     }
 
     /// Get usage history for a bean (from rustyCoffy)

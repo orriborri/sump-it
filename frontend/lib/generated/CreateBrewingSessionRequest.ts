@@ -15,4 +15,4 @@ import type { BrewingMethod } from "./BrewingMethod";
  * independent of method). All other values are checked, per method and
  * against the selected grinder, inside [`crate::recipe::validate`].
  */
-export type CreateBrewingSessionRequest = { beanId: string, grinderId: string, brewingMethod: BrewingMethod, grindSetting: number, waterTempCelsius: number | null, brewTimeSeconds: number | null, coffeeGrams: number, waterGrams: number, tastingNotes: string | null, rating: number | null, feedback: string | null, suggestions: string | null, isTemplate: boolean, };
+export type CreateBrewingSessionRequest = { beanId: string, grinderId: string, brewingMethod: BrewingMethod, grindSetting: number, waterTempCelsius: number | null, brewTimeSeconds: number | null, coffeeGrams: number, waterGrams: number, tastingNotes: string | null, rating: number | null, feedback: string | null, suggestions: string | null, isTemplate: boolean, inProgress: boolean, brewedBy: string | null, secondRating: number | null, };

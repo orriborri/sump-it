@@ -140,6 +140,9 @@ async fn log_brew(
         feedback: None,
         suggestions: None,
         is_template: false,
+        in_progress: false,
+        brewed_by: None,
+        second_rating: None,
     };
     service
         .log_brew(request)
@@ -286,8 +289,8 @@ async fn list_is_newest_first_with_paging() {
         .expect("list page 1");
     assert_eq!(total, 3, "three matching sessions in total");
     assert_eq!(sessions.len(), 2, "page size clamps to 2");
-    assert_eq!(sessions[0].id, newest, "newest first");
-    assert_eq!(sessions[1].id, middle, "then next newest");
+    assert_eq!(sessions[0].session.id, newest, "newest first");
+    assert_eq!(sessions[1].session.id, middle, "then next newest");
 
     cleanup(&pool, &[bean], &[grinder]).await;
 }
@@ -343,7 +346,7 @@ async fn filters_narrow_results() {
         "only the Ethiopia/Burr/V60/high-rating session matches"
     );
     assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].id, eth_v60);
+    assert_eq!(sessions[0].session.id, eth_v60);
 
     cleanup(&pool, &[eth, ken], &[burr, blade]).await;
 }
@@ -380,7 +383,7 @@ async fn search_matches_across_four_columns() {
         .await
         .expect("search notes");
     assert!(
-        sessions.iter().any(|s| s.id == by_notes),
+        sessions.iter().any(|s| s.session.id == by_notes),
         "matches tasting notes"
     );
 
@@ -390,7 +393,7 @@ async fn search_matches_across_four_columns() {
         .await
         .expect("search brand");
     assert!(
-        sessions.iter().any(|s| s.id == by_notes),
+        sessions.iter().any(|s| s.session.id == by_notes),
         "matches grinder brand"
     );
 

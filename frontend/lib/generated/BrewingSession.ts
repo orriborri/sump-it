@@ -4,4 +4,16 @@ import type { BrewingMethod } from "./BrewingMethod";
 /**
  * Brewing session - comprehensive tracking (from all three applications)
  */
-export type BrewingSession = { id: string, beanId: string, grinderId: string, brewingMethod: BrewingMethod, grindSetting: number, waterTempCelsius: number | null, brewTimeSeconds: number | null, coffeeGrams: number, waterGrams: number, rating: number | null, tastingNotes: string | null, feedback: string | null, suggestions: string | null, isTemplate: boolean, coffeeRatio: number | null, createdAt: string, updatedAt: string, };
+export type BrewingSession = { id: string, beanId: string, grinderId: string, brewingMethod: BrewingMethod, grindSetting: number, waterTempCelsius: number | null, brewTimeSeconds: number | null, coffeeGrams: number, waterGrams: number, rating: number | null, tastingNotes: string | null, feedback: string | null, suggestions: string | null, isTemplate: boolean, 
+/**
+ * The brew has started but its result has not been recorded yet.
+ */
+inProgress: boolean, 
+/**
+ * Who brewed it, as typed on the device; there are no accounts.
+ */
+brewedBy: string | null, 
+/**
+ * The second drinker's rating, on the same scale as `rating`.
+ */
+secondRating: number | null, coffeeRatio: number | null, createdAt: string, updatedAt: string, };
