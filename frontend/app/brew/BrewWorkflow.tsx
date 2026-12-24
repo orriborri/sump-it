@@ -8,7 +8,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Box, Button, Container, Paper, Snackbar, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Container, Link, Paper, Snackbar, Stack, Typography } from '@mui/material';
 
 import { coffeeBrewerClient, type ApiResponse } from '@/lib/trpc/client';
 import type {
@@ -33,10 +33,12 @@ import {
   UNREACHABLE_MESSAGE,
   type BrewFormData,
 } from '@/lib/brew/recipe';
+import { bagToOpen } from '@/lib/beans/barcode';
 import { nextBrewer, readHousehold, saveHousehold, type Household } from '@/lib/household/names';
 import { methodLabel } from '@/lib/sessions/history';
 import { readStored, writeStored } from '@/lib/storage';
 
+import { BarcodeScanner } from '@/app/shared/BarcodeScanner';
 import { SpokenStatus } from '@/app/shared/SpokenStatus';
 import { BeanSelector } from './BeanSelector';
 import { BrewFeedback } from './BrewFeedback';
@@ -94,6 +96,9 @@ export function BrewWorkflow({ client = coffeeBrewerClient }: BrewWorkflowProps)
   const [household, setHousehold] = useState<Household>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  /** A scanned barcode that is not on any open bag. */
+  const [unknownBag, setUnknownBag] = useState<string | null>(null);
 
   /** The brew on step 3: which record it is and when the water went on. */
   const [started, setStarted] = useState<{ id: string; at: number } | null>(null);
@@ -157,6 +162,9 @@ export function BrewWorkflow({ client = coffeeBrewerClient }: BrewWorkflowProps)
 
   /** Apply an equipment choice, filling in what is known to go with it. */
   const chooseEquipment = (updates: Partial<BrewFormData>) => {
+    if (updates.beanId) {
+      setUnknownBag(null);
+    }
     const next = { ...form, ...updates };
     const chosenBean = beans.find(({ id }) => id === next.beanId);
     const brews: BrewingSession[] = [
@@ -181,6 +189,17 @@ export function BrewWorkflow({ client = coffeeBrewerClient }: BrewWorkflowProps)
       next.grindSetting = grindFor(chosenGrinder, next.brewingMethod, brews, next.grindSetting);
     }
     setForm(next);
+  };
+
+  /** Choose the bag with this barcode, or offer to add it. */
+  const chooseScanned = (barcode: string) => {
+    setScanning(false);
+    const bag = bagToOpen(beans, barcode);
+    if (bag) {
+      chooseEquipment({ beanId: bag.id });
+    } else {
+      setUnknownBag(barcode);
+    }
   };
 
   const amountIssues = parameterIssues(form, limits, grinder, bean?.remainingGrams);
@@ -357,6 +376,19 @@ export function BrewWorkflow({ client = coffeeBrewerClient }: BrewWorkflowProps)
               onBrewedBy={(brewedBy) => update({ brewedBy })}
             />
           )}
+
+          {step === 0 && !loading && (
+            <Button variant="outlined" onClick={() => setScanning(true)} sx={{ mb: 2, minHeight: 48 }}>
+              Scan bag
+            </Button>
+          )}
+          {step === 0 && unknownBag && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              None of your open bags has this barcode.{' '}
+              <Link href={`/beans?barcode=${unknownBag}`}>Add this bag</Link>
+            </Alert>
+          )}
+          {scanning && <BarcodeScanner onClose={() => setScanning(false)} onScan={chooseScanned} />}
 
           {sentence ? (
             <BrewSentence formData={form} updateFormData={chooseEquipment} beans={beans} grinders={grinders} />

@@ -4,9 +4,10 @@
 
 ### Coffee Bean
 - **Definition**: A coffee bean with inventory tracking
-- **Attributes**: name, origin, roast date, purchase date, remaining grams, variety, processing method
+- **Attributes**: name, origin, roast date, purchase date, remaining grams, variety, processing method, barcode
 - **Business Rules**: 
   - Remaining grams cannot be negative
+  - Each bean is one bag; bags of the same coffee share a barcode (EAN/UPC)
   - Roast date must be before purchase date
   - Beans are considered "fresh" within 30 days of roast
 

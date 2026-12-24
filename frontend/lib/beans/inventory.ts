@@ -10,6 +10,7 @@ import type {
   CoffeeBean,
   CreateCoffeeBeanRequest,
 } from '../api/types';
+import { latestBag, normalizeBarcode, type Product } from './barcode';
 
 /** Number of days within which roasted beans are considered fresh. */
 export const FRESHNESS_WINDOW_DAYS = 30;
@@ -23,6 +24,7 @@ export interface BeanFormState {
   remainingGrams: string;
   variety: string;
   processingMethod: string;
+  barcode: string;
 }
 
 /** An empty form, used for the "add bean" flow. */
@@ -35,6 +37,7 @@ export function emptyBeanForm(): BeanFormState {
     remainingGrams: '',
     variety: '',
     processingMethod: '',
+    barcode: '',
   };
 }
 
@@ -48,6 +51,25 @@ export function beanToForm(bean: CoffeeBean): BeanFormState {
     remainingGrams: bean.remainingGrams == null ? '' : String(bean.remainingGrams),
     variety: bean.variety ?? '',
     processingMethod: bean.processingMethod ?? '',
+    barcode: bean.barcode ?? '',
+  };
+}
+
+/**
+ * Populates a form for a new bag of a scanned coffee. What was typed for the
+ * last bag wins over the catalogue; the dates and weight are the new bag's own.
+ */
+export function formFromScan(barcode: string, bags: CoffeeBean[], product: Product, today: Date): BeanFormState {
+  const last = latestBag(bags, barcode);
+  return {
+    name: last?.name ?? product.name ?? '',
+    origin: last?.origin ?? product.origin ?? '',
+    roastDate: '',
+    purchaseDate: today.toISOString().slice(0, 10),
+    remainingGrams: product.grams === undefined ? '' : String(product.grams),
+    variety: last?.variety ?? '',
+    processingMethod: last?.processingMethod ?? '',
+    barcode,
   };
 }
 
@@ -119,6 +141,10 @@ export function validateBeanForm(form: BeanFormState, today: Date): string | nul
     }
   }
 
+  if (form.barcode.trim() !== '' && normalizeBarcode(form.barcode) === null) {
+    return 'That isn’t a complete barcode. Check the digits or leave it empty.';
+  }
+
   return null;
 }
 
@@ -139,6 +165,7 @@ export function formToRequest(form: BeanFormState): CreateCoffeeBeanRequest {
     remainingGrams: trimmedGrams === '' ? null : Number(trimmedGrams),
     variety: variety === '' ? null : variety,
     processingMethod: processingMethod === '' ? null : processingMethod,
+    barcode: normalizeBarcode(form.barcode),
   };
 }
 

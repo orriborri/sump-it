@@ -55,7 +55,7 @@ impl<'a> BeanService<'a> {
             r#"
             SELECT 
                 id, name, origin, roast_date, purchase_date, 
-                remaining_grams, variety, processing_method, is_active,
+                remaining_grams, variety, processing_method, barcode, is_active,
                 created_at, updated_at
             FROM coffee_beans
             WHERE is_active = true
@@ -88,13 +88,13 @@ impl<'a> BeanService<'a> {
             r#"
             INSERT INTO coffee_beans (
                 id, name, origin, roast_date, purchase_date, 
-                remaining_grams, variety, processing_method, is_active,
+                remaining_grams, variety, processing_method, barcode, is_active,
                 created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             RETURNING 
                 id, name, origin, roast_date, purchase_date, 
-                remaining_grams, variety, processing_method, is_active,
+                remaining_grams, variety, processing_method, barcode, is_active,
                 created_at, updated_at
             "#,
         )
@@ -106,6 +106,7 @@ impl<'a> BeanService<'a> {
         .bind(request.remaining_grams)
         .bind(request.variety)
         .bind(request.processing_method)
+        .bind(request.barcode)
         .bind(true) // is_active
         .bind(now)
         .bind(now)
@@ -123,7 +124,7 @@ impl<'a> BeanService<'a> {
             r#"
             SELECT 
                 id, name, origin, roast_date, purchase_date, 
-                remaining_grams, variety, processing_method, is_active,
+                remaining_grams, variety, processing_method, barcode, is_active,
                 created_at, updated_at
             FROM coffee_beans
             WHERE id = $1 AND is_active = true
@@ -160,11 +161,12 @@ impl<'a> BeanService<'a> {
                 remaining_grams = $6,
                 variety = $7,
                 processing_method = $8,
-                updated_at = $9
+                barcode = $9,
+                updated_at = $10
             WHERE id = $1 AND is_active = true
             RETURNING 
                 id, name, origin, roast_date, purchase_date, 
-                remaining_grams, variety, processing_method, is_active,
+                remaining_grams, variety, processing_method, barcode, is_active,
                 created_at, updated_at
             "#,
         )
@@ -176,6 +178,7 @@ impl<'a> BeanService<'a> {
         .bind(request.remaining_grams)
         .bind(request.variety)
         .bind(request.processing_method)
+        .bind(request.barcode)
         .bind(now)
         .fetch_optional(self.pool)
         .await
@@ -210,7 +213,7 @@ impl<'a> BeanService<'a> {
             r#"
             SELECT 
                 id, name, origin, roast_date, purchase_date, 
-                remaining_grams, variety, processing_method, is_active,
+                remaining_grams, variety, processing_method, barcode, is_active,
                 created_at, updated_at
             FROM coffee_beans
             WHERE is_active = true 
@@ -297,6 +300,7 @@ mod tests {
             remaining_grams: Some(250.0),
             variety: None,
             processing_method: None,
+            barcode: None,
         }
     }
 

@@ -7,12 +7,14 @@ import {
   formatRemaining,
   formatUsageDate,
   formatUsageRating,
+  formFromScan,
   formToRequest,
   isFresh,
   validateBeanForm,
   type BeanFormState,
 } from './inventory';
 
+const BARCODE = '8000070020580';
 const TODAY = new Date('2026-06-15T12:30:00Z');
 
 function makeBean(overrides: Partial<CoffeeBean> = {}): CoffeeBean {
@@ -25,6 +27,7 @@ function makeBean(overrides: Partial<CoffeeBean> = {}): CoffeeBean {
     remainingGrams: 250,
     variety: 'Heirloom',
     processingMethod: 'Washed',
+    barcode: BARCODE,
     isActive: true,
     createdAt: '2026-06-02T00:00:00Z',
     updatedAt: '2026-06-02T00:00:00Z',
@@ -41,6 +44,7 @@ function validForm(overrides: Partial<BeanFormState> = {}): BeanFormState {
     remainingGrams: '250',
     variety: 'Heirloom',
     processingMethod: 'Washed',
+    barcode: BARCODE,
     ...overrides,
   };
 }
@@ -55,6 +59,7 @@ describe('emptyBeanForm', () => {
       remainingGrams: '',
       variety: '',
       processingMethod: '',
+      barcode: '',
     });
   });
 });
@@ -69,6 +74,7 @@ describe('beanToForm', () => {
       remainingGrams: '250',
       variety: 'Heirloom',
       processingMethod: 'Washed',
+      barcode: BARCODE,
     });
   });
 
@@ -176,6 +182,7 @@ describe('formToRequest', () => {
       remainingGrams: 250,
       variety: 'Heirloom',
       processingMethod: 'Washed',
+      barcode: BARCODE,
     });
   });
 
@@ -202,5 +209,50 @@ describe('formatUsageRating', () => {
 describe('formatUsageDate', () => {
   it('extracts the calendar date from a timestamp', () => {
     expect(formatUsageDate({ brewDate: '2026-06-10T09:15:00Z' })).toBe('2026-06-10');
+  });
+});
+
+describe('barcodes on a form', () => {
+  it('rejects a mistyped barcode but allows none', () => {
+    expect(validateBeanForm(validForm({ barcode: '8000070020581' }), TODAY)).toMatch(/barcode/);
+    expect(validateBeanForm(validForm({ barcode: ' ' }), TODAY)).toBeNull();
+    expect(formToRequest(validForm({ barcode: '' })).barcode).toBeNull();
+    expect(beanToForm(makeBean({ barcode: null })).barcode).toBe('');
+  });
+});
+
+describe('formFromScan', () => {
+  const product = { name: 'Lavazza Qualita Oro', origin: 'South America', grams: 250 };
+
+  it('fills in a new coffee from the catalogue', () => {
+    expect(formFromScan(BARCODE, [], product, TODAY)).toEqual({
+      name: 'Lavazza Qualita Oro',
+      origin: 'South America',
+      roastDate: '',
+      purchaseDate: '2026-06-15',
+      remainingGrams: '250',
+      variety: '',
+      processingMethod: '',
+      barcode: BARCODE,
+    });
+  });
+
+  it('prefers what was typed for the last bag, but not its dates or what was left in it', () => {
+    const bags = [
+      makeBean({ name: 'Old name', purchaseDate: '2026-01-01' }),
+      makeBean({ name: 'My name', remainingGrams: 3, variety: null, processingMethod: null }),
+      makeBean({ name: 'Other coffee', barcode: null, purchaseDate: '2026-06-10' }),
+    ];
+    expect(formFromScan(BARCODE, bags, product, TODAY)).toMatchObject({
+      name: 'My name',
+      origin: 'Ethiopia',
+      roastDate: '',
+      remainingGrams: '250',
+      variety: '',
+    });
+  });
+
+  it('leaves the details open when nothing is known', () => {
+    expect(formFromScan(BARCODE, [], {}, TODAY)).toMatchObject({ name: '', origin: '', remainingGrams: '' });
   });
 });

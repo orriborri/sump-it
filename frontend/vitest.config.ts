@@ -65,6 +65,7 @@ export default defineConfig({
         'app/brew/*.tsx',
         'lib/household/names.ts',
         'lib/storage.ts',
+        'lib/beans/barcode.ts',
       ],
       // The ONLY config-level (path-based) exclusion: ts-rs generated types.
       // These are produced by the backend build (`cargo test export_bindings`)
