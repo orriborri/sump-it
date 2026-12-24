@@ -1,265 +1,254 @@
-import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { SessionHistory, type SessionHistoryClient } from './SessionHistory';
-import type { ApiResponse, SessionListParams } from '@/lib/trpc/client';
-import type { BrewingSession, PaginatedResponse } from '@/lib/api/types';
+import type { SessionListItem } from '@/lib/api/types';
+import { brewAgainHref } from '@/lib/brew/recipe';
+import { saveHousehold } from '@/lib/household/names';
 import { PAGE_SIZE } from '@/lib/sessions/history';
+import { makeBean, makeGrinder, makeSession } from '@/test/fixtures';
 
-function makeSession(overrides: Partial<BrewingSession> = {}): BrewingSession {
-  return {
-    id: 'session-1',
-    beanId: 'bean-1',
-    grinderId: 'grinder-1',
-    brewingMethod: 'V60',
-    grindSetting: 20,
-    waterTempCelsius: 93,
-    brewTimeSeconds: 180,
-    coffeeGrams: 20,
-    waterGrams: 320,
-    rating: 8,
-    tastingNotes: 'bright and floral',
-    feedback: null,
-    suggestions: null,
-    isTemplate: false,
-    coffeeRatio: 16,
-    createdAt: '2026-06-02T00:00:00Z',
-    updatedAt: '2026-06-02T00:00:00Z',
-    ...overrides,
-  };
+import { SessionHistory, type SessionHistoryClient } from './SessionHistory';
+
+function page<T>(items: T[], total = items.length) {
+  return { data: { items, total, page: 1, pageSize: PAGE_SIZE, hasMore: false } };
 }
 
-function page(
-  items: BrewingSession[],
-  total = items.length,
-): PaginatedResponse<BrewingSession> {
-  return { items, total, page: 1, pageSize: PAGE_SIZE, hasMore: false };
+const brew = makeSession({
+  createdAt: new Date(2026, 11, 22, 7, 10).toISOString(),
+  grindSetting: 24,
+  waterTempCelsius: 94,
+  brewTimeSeconds: 185,
+  rating: 8.5,
+  tastingNotes: 'Jasmine',
+  feedback: 'A bit fast',
+  suggestions: 'Grind finer',
+  brewedBy: 'Sam',
+});
+
+let list: ReturnType<typeof vi.fn<SessionHistoryClient['sessions']['list']>>;
+let recordResult: ReturnType<typeof vi.fn<SessionHistoryClient['sessions']['recordResult']>>;
+let listBeans: ReturnType<typeof vi.fn<SessionHistoryClient['beans']['list']>>;
+let user: ReturnType<typeof userEvent.setup>;
+
+const press = (name: string | RegExp) => user.click(screen.getByRole('button', { name }));
+const lastParams = () => list.mock.calls.at(-1)?.[0];
+
+async function open() {
+  render(<SessionHistory client={{ beans: { list: listBeans }, sessions: { list, recordResult } }} />);
+  await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
 }
 
-function makeClient(overrides: Partial<SessionHistoryClient> = {}): SessionHistoryClient {
-  const ok = <T,>(data: T): Promise<ApiResponse<T>> => Promise.resolve({ data });
-  return {
-    list: (_params?: SessionListParams) => ok(page([makeSession()])),
-    duplicate: (_id: string) => ok(makeSession({ id: 'session-dup' })),
-    ...overrides,
-  };
-}
+beforeEach(() => {
+  window.localStorage.clear();
+  user = userEvent.setup();
+  list = vi.fn(async () => page([brew]));
+  recordResult = vi.fn(async () => ({ data: brew }));
+  listBeans = vi.fn(async () => page([makeBean(), makeBean({ id: 'bean-2', name: 'Huila' })]));
+});
 
-describe('SessionHistory', () => {
-  it('renders the newest-first list returned by the client', async () => {
-    const client = makeClient();
-    render(<SessionHistory client={client} />);
-
-    await waitFor(() => expect(screen.getByText('V60')).toBeInTheDocument());
-    expect(screen.getByText('1:16.0')).toBeInTheDocument();
-    expect(screen.getByText('8.0 / 10')).toBeInTheDocument();
-    expect(screen.getByText('bright and floral')).toBeInTheDocument();
-    expect(screen.getByText(`Showing 1-1 of 1`)).toBeInTheDocument();
+describe('a history card', () => {
+  it('says when, what, how it was made and how it turned out', async () => {
+    await open();
+    const card = within(screen.getByRole('article'));
+    expect(card.getByText('Tue 22 Dec, 07:10 · brewed by Sam')).toBeInTheDocument();
+    expect(card.getByRole('heading', { name: 'Yirgacheffe' })).toBeInTheDocument();
+    expect(card.getByText('V60 · Comandante C40, grind 24 · 94 °C · 3:05')).toBeInTheDocument();
+    expect(card.getByText('8.5 / 10')).toBeInTheDocument();
+    expect(card.getByText('Taste: Jasmine')).toBeInTheDocument();
+    expect(card.getByText('Feedback: A bit fast')).toBeInTheDocument();
+    expect(card.getByText('Next time: Grind finer')).toBeInTheDocument();
+    expect(card.getByRole('link', { name: 'Brew again (20 g)' })).toHaveAttribute('href', brewAgainHref(brew));
   });
 
-  it('shows a load error and no rows when the list fails', async () => {
-    const client = makeClient({
-      list: () => Promise.resolve({ error: 'boom' }),
+  it('leaves out what was not recorded', async () => {
+    list.mockResolvedValue(page([makeSession()]));
+    await open();
+    expect(screen.getByText('V60 · Comandante C40, grind 20')).toBeInTheDocument();
+    expect(screen.getByText('Unrated')).toBeInTheDocument();
+    expect(screen.queryByText(/brewed by|Taste/)).not.toBeInTheDocument();
+  });
+
+  it('sends an open brew back to the brew page', async () => {
+    list.mockResolvedValue(page([makeSession({ inProgress: true })]));
+    await open();
+    expect(screen.getByRole('link', { name: 'Finish this brew' })).toHaveAttribute('href', '/brew');
+    expect(screen.queryByRole('button', { name: 'Rate' })).not.toBeInTheDocument();
+  });
+});
+
+describe('rating later', () => {
+  it('saves a tap and keeps the rest of the result', async () => {
+    list.mockResolvedValue(page([{ ...brew, rating: null }, makeSession({ id: 'other', rating: 3 })]));
+    await open();
+    await press('Rate');
+    await press('Rating 7');
+    expect(recordResult).toHaveBeenCalledWith('session-1', {
+      waterTempCelsius: 94,
+      brewTimeSeconds: 185,
+      rating: 7,
+      secondRating: null,
+      tastingNotes: 'Jasmine',
+      feedback: 'A bit fast',
+      suggestions: 'Grind finer',
     });
-    render(<SessionHistory client={client} />);
-
-    await waitFor(() => expect(screen.getByText('boom')).toBeInTheDocument());
-    expect(screen.getByText('No sessions match your filters yet.')).toBeInTheDocument();
+    expect(await screen.findByText('7.0 / 10')).toBeInTheDocument();
+    expect(screen.getByText('3.0 / 10')).toBeInTheDocument();
+    await press('Rating 7');
+    expect(await screen.findByText('Unrated')).toBeInTheDocument();
+    await press('Done');
+    expect(screen.queryByRole('group', { name: 'Rating' })).not.toBeInTheDocument();
   });
 
-  it('shows the empty state when there are no sessions', async () => {
-    const client = makeClient({ list: () => Promise.resolve({ data: page([]) }) });
-    render(<SessionHistory client={client} />);
-
-    await waitFor(() =>
-      expect(screen.getByText('No sessions match your filters yet.')).toBeInTheDocument(),
-    );
+  it('rates for each of two people', async () => {
+    saveHousehold(['Sam', 'Alex']);
+    list.mockResolvedValue(page([{ ...brew, secondRating: 6 }]));
+    await open();
+    expect(screen.getByText('Sam 8.5 / 10')).toBeInTheDocument();
+    await press('Change rating');
+    await press('Alex 7');
+    expect(await screen.findByText('Alex 7.0 / 10')).toBeInTheDocument();
+    await press('Alex 7');
+    expect(await screen.findByText('Alex Unrated')).toBeInTheDocument();
   });
 
-  it('falls back to an empty list when the response carries no data', async () => {
-    // A success response with no body (e.g. a 204) exercises the `?? []` /
-    // `?? 0` nullish fallbacks.
-    const client = makeClient({ list: () => Promise.resolve({ data: undefined }) });
-    render(<SessionHistory client={client} />);
+  it('shows why a rating was not saved', async () => {
+    recordResult.mockResolvedValue({ error: 'offline' });
+    await open();
+    await press('Change rating');
+    await press('Rating 2');
+    expect(await screen.findByText('offline')).toBeInTheDocument();
+    expect(screen.getByText('8.5 / 10')).toBeInTheDocument();
+  });
+});
 
-    await waitFor(() =>
-      expect(screen.getByText('No sessions match your filters yet.')).toBeInTheDocument(),
-    );
+describe('finding a brew', () => {
+  it('narrows by period', async () => {
+    await open();
+    await press('Today');
+    await waitFor(() => expect(lastParams()?.brewedFrom).toBeDefined());
+    expect(screen.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('passes filter and search values to the client and resets to page 1', async () => {
-    const user = userEvent.setup();
-    const list = vi.fn((_params?: SessionListParams) =>
-      Promise.resolve({ data: page([makeSession()]) }),
-    );
-    render(<SessionHistory client={makeClient({ list })} />);
-
-    await waitFor(() => expect(screen.getByText('V60')).toBeInTheDocument());
-
+  it('keeps the other filters behind a button that counts them', async () => {
+    await open();
+    expect(screen.queryByLabelText('Search')).not.toBeInTheDocument();
+    await press('Filters');
     await user.type(screen.getByLabelText('Search'), 'berry');
     await user.type(screen.getByLabelText('Bean Origin'), 'Ethiopia');
-    await user.type(screen.getByLabelText('Minimum Rating'), '7');
-
-    await waitFor(() => {
-      const last = list.mock.calls.at(-1)?.[0];
-      expect(last).toMatchObject({
-        q: 'berry',
-        beanOrigin: 'Ethiopia',
-        ratingMin: 7,
-        offset: 0,
-      });
-    });
-  });
-
-  it('passes the roast date range to the client', async () => {
-    const user = userEvent.setup();
-    const list = vi.fn((_params?: SessionListParams) =>
-      Promise.resolve({ data: page([makeSession()]) }),
-    );
-    render(<SessionHistory client={makeClient({ list })} />);
-    await waitFor(() => expect(screen.getByText('V60')).toBeInTheDocument());
-
     await user.type(screen.getByLabelText('Roast Date From'), '2026-01-01');
     await user.type(screen.getByLabelText('Roast Date To'), '2026-02-01');
-
-    await waitFor(() => {
-      const last = list.mock.calls.at(-1)?.[0];
-      expect(last).toMatchObject({
-        roastDateFrom: '2026-01-01',
-        roastDateTo: '2026-02-01',
-      });
-    });
-  });
-
-  it('selects grinder type and method from the dropdowns', async () => {
-    const user = userEvent.setup();
-    const list = vi.fn((_params?: SessionListParams) =>
-      Promise.resolve({ data: page([makeSession()]) }),
-    );
-    render(<SessionHistory client={makeClient({ list })} />);
-    await waitFor(() => expect(screen.getByText('V60')).toBeInTheDocument());
-
+    await user.type(screen.getByLabelText('Minimum Rating'), '7');
     await user.click(screen.getByLabelText('Grinder Type'));
     await user.click(await screen.findByRole('option', { name: 'Flat Burr' }));
-
     await user.click(screen.getByLabelText('Brewing Method'));
     await user.click(await screen.findByRole('option', { name: 'Espresso' }));
-
-    await waitFor(() => {
-      const last = list.mock.calls.at(-1)?.[0];
-      expect(last).toMatchObject({ grinderType: 'BurrFlat', brewingMethod: 'Espresso' });
-    });
-  });
-
-  it('clears filters back to the unconstrained query', async () => {
-    const user = userEvent.setup();
-    const list = vi.fn((_params?: SessionListParams) =>
-      Promise.resolve({ data: page([makeSession()]) }),
-    );
-    render(<SessionHistory client={makeClient({ list })} />);
-    await waitFor(() => expect(screen.getByText('V60')).toBeInTheDocument());
-
-    await user.type(screen.getByLabelText('Search'), 'berry');
-    await waitFor(() => expect(list.mock.calls.at(-1)?.[0]).toMatchObject({ q: 'berry' }));
-
-    await user.click(screen.getByRole('button', { name: 'Clear Filters' }));
     await waitFor(() =>
-      expect(list.mock.calls.at(-1)?.[0]).toEqual({ limit: PAGE_SIZE, offset: 0 }),
+      expect(lastParams()).toMatchObject({
+        q: 'berry',
+        beanOrigin: 'Ethiopia',
+        roastDateFrom: '2026-01-01',
+        roastDateTo: '2026-02-01',
+        ratingMin: 7,
+        grinderType: 'BurrFlat',
+        brewingMethod: 'Espresso',
+        offset: 0,
+      })
     );
+    expect(screen.getByRole('button', { name: 'Filters (7)' })).toBeInTheDocument();
+    await press('Clear Filters');
+    await waitFor(() => expect(lastParams()).toEqual({ limit: PAGE_SIZE, offset: 0 }));
   });
 
-  it('duplicates a session and reloads with a success notice', async () => {
-    const user = userEvent.setup();
-    const duplicate = vi.fn((_id: string) =>
-      Promise.resolve({ data: makeSession({ id: 'dup' }) }),
-    );
-    const list = vi.fn((_params?: SessionListParams) =>
-      Promise.resolve({ data: page([makeSession()]) }),
-    );
-    render(<SessionHistory client={makeClient({ list, duplicate })} />);
-    await waitFor(() => expect(screen.getByText('V60')).toBeInTheDocument());
-
-    const callsBefore = list.mock.calls.length;
-    await user.click(screen.getByRole('button', { name: 'Duplicate' }));
-
-    await waitFor(() => expect(duplicate).toHaveBeenCalledWith('session-1'));
-    expect(
-      await screen.findByText(/Session duplicated\. The recipe was re-brewed/),
-    ).toBeInTheDocument();
-    expect(list.mock.calls.length).toBeGreaterThan(callsBefore);
+  it('pages forward and back', async () => {
+    list.mockResolvedValue(page([brew], PAGE_SIZE + 1));
+    await open();
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
+    await press('Next');
+    await waitFor(() => expect(lastParams()?.offset).toBe(PAGE_SIZE));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled());
+    await press('Previous');
+    await waitFor(() => expect(lastParams()?.offset).toBe(0));
   });
 
-  it('closes the success notice when dismissed', async () => {
-    const user = userEvent.setup();
-    render(<SessionHistory client={makeClient()} />);
-    await waitFor(() => expect(screen.getByText('V60')).toBeInTheDocument());
+  it('ignores a slow answer to an earlier question', async () => {
+    await open();
+    let answer: (value: ReturnType<typeof page<SessionListItem>>) => void = () => undefined;
+    list.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await press('Today');
+    list.mockResolvedValue(page([makeSession({ id: 'new', beanName: 'Newest' })]));
+    await press('All');
+    expect(await screen.findByRole('heading', { name: 'Newest' })).toBeInTheDocument();
+    await act(async () => answer(page([brew])));
+    expect(screen.getByRole('heading', { name: 'Newest' })).toBeInTheDocument();
+  });
+});
 
-    await user.click(screen.getByRole('button', { name: 'Duplicate' }));
-    const notice = await screen.findByText(/Session duplicated/);
-    const alert = notice.closest('.MuiAlert-root') as HTMLElement;
-    await user.click(within(alert).getByRole('button'));
-
-    await waitFor(() =>
-      expect(screen.queryByText(/Session duplicated/)).not.toBeInTheDocument(),
-    );
+describe('with nothing to show', () => {
+  it('points a new user at the brew page', async () => {
+    list.mockResolvedValue({ data: undefined });
+    listBeans.mockResolvedValue({ data: undefined });
+    await open();
+    expect(screen.getByRole('link', { name: 'Start your first one' })).toHaveAttribute('href', '/brew');
   });
 
-  it('surfaces a duplicate error and does not show the notice', async () => {
-    const user = userEvent.setup();
-    const duplicate = vi.fn((_id: string) =>
-      Promise.resolve({ error: 'Insufficient bean quantity' }),
-    );
-    render(<SessionHistory client={makeClient({ duplicate })} />);
-    await waitFor(() => expect(screen.getByText('V60')).toBeInTheDocument());
-
-    await user.click(screen.getByRole('button', { name: 'Duplicate' }));
-    await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent('Insufficient bean quantity'),
-    );
-    expect(screen.queryByText(/Session duplicated/)).not.toBeInTheDocument();
+  it('blames the filters only when there are some', async () => {
+    list.mockResolvedValue(page<SessionListItem>([]));
+    await open();
+    await press('Older');
+    expect(await screen.findByText('No brews match these filters.')).toBeInTheDocument();
   });
 
-  it('pages forward and back, requesting the right offsets', async () => {
-    const user = userEvent.setup();
-    // Enough rows to have a second page.
-    const total = PAGE_SIZE + 1;
-    const list = vi.fn((params?: SessionListParams) => {
-      const offset = params?.offset ?? 0;
-      const rows = offset === 0 ? [makeSession()] : [makeSession({ id: 'next-page' })];
-      return Promise.resolve({ data: page(rows, total) });
-    });
-    render(<SessionHistory client={makeClient({ list })} />);
-    await waitFor(() => expect(screen.getByText('V60')).toBeInTheDocument());
+  it('shows a load error instead of an empty state', async () => {
+    list.mockResolvedValue({ error: 'boom' });
+    await open();
+    expect(screen.getByText('boom')).toBeInTheDocument();
+    expect(screen.queryByText(/No brews/)).not.toBeInTheDocument();
+  });
+});
 
-    const prev = screen.getByRole('button', { name: 'Previous' });
-    const next = screen.getByRole('button', { name: 'Next' });
-    expect(prev).toBeDisabled();
-    expect(next).toBeEnabled();
+describe('the grind chart', () => {
+  const rated = (id: string, grindSetting: number, rating: number, grinderName = 'Comandante C40') =>
+    makeSession({ id, grindSetting, rating, grinderName });
 
-    await user.click(next);
-    await waitFor(() => expect(list.mock.calls.at(-1)?.[0]?.offset).toBe(PAGE_SIZE));
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled(),
+  it('shows the best grind for a bean, per grinder', async () => {
+    list.mockResolvedValue(
+      page([
+        rated('a', 22, 7.5),
+        rated('b', 24, 8.5),
+        rated('c', 27, 6),
+        rated('d', 14, 7, makeGrinder().brand),
+        rated('e', 15, 9, makeGrinder().brand),
+        rated('f', 16, 8, makeGrinder().brand),
+      ])
     );
-
-    await user.click(screen.getByRole('button', { name: 'Previous' }));
-    await waitFor(() => expect(list.mock.calls.at(-1)?.[0]?.offset).toBe(0));
+    await open();
+    await press('Yirgacheffe');
+    expect(await screen.findByText('Best so far: grind 24, rated 8.5')).toBeInTheDocument();
+    expect(screen.getByRole('img')).toHaveAccessibleName('grind 22: 7.5, grind 24: 8.5, grind 27: 6.0');
+    await press('Comandante, V60');
+    expect(screen.getByText('Best so far: grind 15, rated 9.0')).toBeInTheDocument();
+    await press('Yirgacheffe');
+    await waitFor(() => expect(screen.queryByText(/Best so far/)).not.toBeInTheDocument());
   });
 
-  it('renders a session without tasting notes or rating', async () => {
-    const client = makeClient({
-      list: () =>
-        Promise.resolve({
-          data: page([makeSession({ tastingNotes: null, rating: null, coffeeRatio: null })]),
-        }),
-    });
-    render(<SessionHistory client={client} />);
+  it('asks for more brews first', async () => {
+    list.mockResolvedValue({ data: undefined });
+    await open();
+    await press('Yirgacheffe');
+    expect(await screen.findByText(/Rate at least 3 brews/)).toBeInTheDocument();
+  });
 
-    await waitFor(() => expect(screen.getByText('V60')).toBeInTheDocument());
-    expect(screen.getByText('Unrated')).toBeInTheDocument();
-    // Falls back to computed ratio when coffeeRatio is null.
-    expect(screen.getByText('1:16.0')).toBeInTheDocument();
-    expect(screen.queryByText('bright and floral')).not.toBeInTheDocument();
+  it('ignores a slow answer for another bean', async () => {
+    await open();
+    const answers: ((value: ReturnType<typeof page<SessionListItem>>) => void)[] = [];
+    list.mockImplementation((params) =>
+      params?.limit === 100 ? new Promise((resolve) => answers.push(resolve)) : Promise.resolve(page([brew]))
+    );
+    await press('Yirgacheffe');
+    await press('Huila');
+    await act(async () => answers[1](page([])));
+    await act(async () => answers[0](page([rated('a', 22, 7), rated('b', 23, 8), rated('c', 24, 9)])));
+    expect(screen.queryByText(/Best so far/)).not.toBeInTheDocument();
   });
 });

@@ -5,17 +5,18 @@
 // components in `app/brew/` are thin shells over these helpers and the typed
 // client.
 //
-// The rating rule mirrors the backend (`validation.rs`): a rating is optional,
-// but when present it must sit in the inclusive band 1.0 to 10.0 in 0.5 steps.
 // The live coffee ratio mirrors the backend's `coffee_ratio` (water / coffee).
 
-import type { BrewingMethod, CreateBrewingSessionRequest, Grinder } from '@/lib/api/types';
+import type {
+  ActiveBean,
+  BrewingMethod,
+  BrewingSession,
+  BrewResultRequest,
+  CreateBrewingSessionRequest,
+  Grinder,
+  MethodRecipe,
+} from '@/lib/api/types';
 import { BREWING_METHODS } from '@/lib/brewing-methods';
-
-/** Minimum/maximum/step for the quality rating, matching the backend. */
-export const RATING_MIN = 1.0;
-export const RATING_MAX = 10.0;
-export const RATING_STEP = 0.5;
 
 export { BREWING_METHODS };
 
@@ -38,6 +39,8 @@ export interface BrewFormData {
   brewTimeSeconds?: number;
   // Step 3: brew & rate.
   rating?: number;
+  secondRating?: number;
+  brewedBy?: string;
   tastingNotes?: string;
   feedback?: string;
   suggestions?: string;
@@ -53,24 +56,6 @@ export function emptyBrewForm(): BrewFormData {
     waterGrams: 320,
     grindSetting: 20,
   };
-}
-
-/**
- * True when the equipment step is complete (bean, grinder and method all
- * chosen). The stepper gates progress past step 1 on this.
- */
-export function isEquipmentComplete(form: Pick<BrewFormData, 'beanId' | 'grinderId' | 'brewingMethod'>): boolean {
-  return form.beanId !== '' && form.grinderId !== '' && form.brewingMethod !== '';
-}
-
-/**
- * True when the brewing-parameters step has usable positive values for coffee,
- * water and grind. The stepper gates progress past step 2 on this.
- */
-export function areParametersComplete(
-  form: Pick<BrewFormData, 'coffeeGrams' | 'waterGrams' | 'grindSetting'>
-): boolean {
-  return form.coffeeGrams > 0 && form.waterGrams > 0 && form.grindSetting >= 0;
 }
 
 /**
@@ -104,24 +89,6 @@ export function clampGrindSetting(setting: number, grinder?: Pick<Grinder, 'minS
 }
 
 /**
- * Validate the optional rating. Returns an error message, or `null` when the
- * rating is absent or valid (1.0 to 10.0 in 0.5 steps).
- */
-export function validateRating(rating?: number): string | null {
-  if (rating === undefined) {
-    return null;
-  }
-  if (rating < RATING_MIN || rating > RATING_MAX) {
-    return `Rating must be between ${RATING_MIN.toFixed(1)} and ${RATING_MAX.toFixed(1)}`;
-  }
-  // 0.5-step check: doubling must yield a whole number.
-  if (!Number.isInteger(rating * 2)) {
-    return 'Rating must be in 0.5 steps';
-  }
-  return null;
-}
-
-/**
  * Parse a required numeric input value, treating a blank or non-numeric string
  * as 0 so a controlled number field always stays defined.
  */
@@ -144,7 +111,7 @@ export function parseOptionalNumber(value: string): number | undefined {
 
 /** Friendly message shown when the brewing backend cannot be reached. */
 export const UNREACHABLE_MESSAGE =
-  'Could not reach the brewing service. Check that the backend is running and try again.';
+  'Can’t reach the brewing service. Check your connection and try again.';
 
 /**
  * Map a client error string to a user-facing message. Network-level failures
@@ -161,34 +128,277 @@ export function toFriendlyError(error: string): string {
   return error;
 }
 
+/** Trim optional text and represent a blank value as absent. */
+function trimmedOrNull(value: string | undefined): string | null {
+  const trimmed = (value ?? '').trim();
+  return trimmed === '' ? null : trimmed;
+}
+
 /**
- * Build the typed `CreateBrewingSessionRequest` body from the form. Optional
- * numeric fields collapse to `null`, and empty/whitespace text fields collapse
- * to `null`, matching the Rust `Option<T>` serialization. An unselected brewing
+ * Build the request that starts a brew. Its result is recorded separately, once
+ * the coffee is made (see {@link formToResultRequest}). An unselected brewing
  * method is rejected before a request can be built.
  */
 export function formToSessionRequest(form: BrewFormData): CreateBrewingSessionRequest {
   if (form.brewingMethod === '') {
     throw new Error('Choose a brewing method');
   }
-  /** Trim optional notes and represent blank text as an absent API value. */
-  const trim = (value: string | undefined): string | null => {
-    const trimmed = (value ?? '').trim();
-    return trimmed === '' ? null : trimmed;
-  };
   return {
     beanId: form.beanId,
     grinderId: form.grinderId,
     brewingMethod: form.brewingMethod,
     grindSetting: form.grindSetting,
     waterTempCelsius: form.waterTempCelsius ?? null,
-    brewTimeSeconds: form.brewTimeSeconds ?? null,
+    brewTimeSeconds: null,
     coffeeGrams: form.coffeeGrams,
     waterGrams: form.waterGrams,
-    rating: form.rating ?? null,
-    tastingNotes: trim(form.tastingNotes),
-    feedback: trim(form.feedback),
-    suggestions: trim(form.suggestions),
+    rating: null,
+    secondRating: null,
+    tastingNotes: null,
+    feedback: null,
+    suggestions: null,
     isTemplate: false,
+    inProgress: true,
+    brewedBy: trimmedOrNull(form.brewedBy),
   };
+}
+
+/** Build the request that records how a brew turned out. */
+export function formToResultRequest(form: BrewFormData): BrewResultRequest {
+  return {
+    waterTempCelsius: form.waterTempCelsius ?? null,
+    brewTimeSeconds: form.brewTimeSeconds ?? null,
+    rating: form.rating ?? null,
+    secondRating: form.secondRating ?? null,
+    tastingNotes: trimmedOrNull(form.tastingNotes),
+    feedback: trimmedOrNull(form.feedback),
+    suggestions: trimmedOrNull(form.suggestions),
+  };
+}
+
+/** The part of a form, or of a saved brew, that can be brewed again. */
+export type Recipe = Pick<
+  BrewFormData,
+  | 'beanId'
+  | 'grinderId'
+  | 'brewingMethod'
+  | 'coffeeGrams'
+  | 'waterGrams'
+  | 'grindSetting'
+  | 'waterTempCelsius'
+>;
+
+/** The recipe of a saved brew, without its result. */
+export function recipeOf(session: BrewingSession): Recipe {
+  return {
+    beanId: session.beanId,
+    grinderId: session.grinderId,
+    brewingMethod: session.brewingMethod,
+    coffeeGrams: session.coffeeGrams,
+    waterGrams: session.waterGrams,
+    grindSetting: session.grindSetting,
+    waterTempCelsius: session.waterTempCelsius ?? undefined,
+  };
+}
+
+/** Link to the brew page with a saved brew's recipe filled in. Logs nothing. */
+export function brewAgainHref(session: BrewingSession): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(recipeOf(session))) {
+    if (value !== undefined) {
+      query.set(key, String(value));
+    }
+  }
+  return `/brew?${query.toString()}`;
+}
+
+/** Read the recipe fields a {@link brewAgainHref} link carries; ignores the rest. */
+export function recipeFromQuery(search: string): Partial<Recipe> {
+  const query = new URLSearchParams(search);
+  const recipe: Partial<Recipe> = {};
+  for (const key of ['beanId', 'grinderId'] as const) {
+    const value = query.get(key);
+    if (value) {
+      recipe[key] = value;
+    }
+  }
+  const method = parseBrewingMethod(query.get('brewingMethod') ?? '');
+  if (method !== '') {
+    recipe.brewingMethod = method;
+  }
+  for (const key of ['coffeeGrams', 'waterGrams', 'grindSetting', 'waterTempCelsius'] as const) {
+    const value = parseOptionalNumber(query.get(key) ?? '');
+    if (value !== undefined) {
+      recipe[key] = value;
+    }
+  }
+  return recipe;
+}
+
+/** The newest of several brews, if there are any. */
+export function newestBrew<T extends { createdAt: string }>(brews: T[]): T | undefined {
+  return brews.reduce<T | undefined>(
+    (newest, brew) => (newest && newest.createdAt >= brew.createdAt ? newest : brew),
+    undefined
+  );
+}
+
+/** Whole brews left in a bag at its last dose, or `null` when unknown. */
+export function brewsLeft(bean: Pick<ActiveBean, 'remainingGrams' | 'lastBrew'>): number | null {
+  if (bean.remainingGrams === null || bean.lastBrew === null) {
+    return null;
+  }
+  return Math.floor(bean.remainingGrams / bean.lastBrew.coffeeGrams);
+}
+
+/** Label for {@link brewsLeft}, or an empty string when it is unknown. */
+export function brewsLeftLabel(bean: Pick<ActiveBean, 'remainingGrams' | 'lastBrew'>): string {
+  const left = brewsLeft(bean);
+  if (left === null) {
+    return '';
+  }
+  return left === 1 ? '1 brew left' : `${left} brews left`;
+}
+
+/**
+ * The setting last used on a grinder, preferring brews with the same method,
+ * and falling back to the current setting when the grinder is new.
+ */
+export function grindFor(
+  grinder: Grinder,
+  method: BrewFormData['brewingMethod'],
+  brews: BrewingSession[],
+  current: number
+): number {
+  const onGrinder = brews.filter((brew) => brew.grinderId === grinder.id);
+  const last = newestBrew(onGrinder.filter((brew) => brew.brewingMethod === method)) ?? newestBrew(onGrinder);
+  return clampGrindSetting(last?.grindSetting ?? current, grinder);
+}
+
+/** A field that stops the brew from starting, and why. */
+export interface BrewIssue {
+  /** DOM id of the control that fixes it. */
+  fieldId: string;
+  label: string;
+  /** Set when the value is wrong rather than missing. */
+  detail?: string;
+}
+
+/** What is missing from the equipment choices. */
+export function equipmentIssues(form: BrewFormData): BrewIssue[] {
+  const issues: BrewIssue[] = [];
+  if (form.beanId === '') {
+    issues.push({ fieldId: 'bean-select', label: 'Coffee bean' });
+  }
+  if (form.grinderId === '') {
+    issues.push({ fieldId: 'grinder-select', label: 'Grinder' });
+  }
+  if (form.brewingMethod === '') {
+    issues.push({ fieldId: 'method-select', label: 'Brewing method' });
+  }
+  return issues;
+}
+
+/**
+ * What is wrong with the amounts. Without `limits` (the table could not be
+ * loaded) only missing amounts are reported and the backend checks the rest.
+ */
+export function parameterIssues(
+  form: BrewFormData,
+  limits?: MethodRecipe,
+  grinder?: Grinder,
+  remainingGrams: number | null = null
+): BrewIssue[] {
+  const issues: BrewIssue[] = [];
+  /** Report a value outside its range. */
+  const check = (
+    fieldId: string,
+    label: string,
+    value: number | undefined,
+    range: { min: number; max: number } | undefined,
+    unit: string
+  ) => {
+    if (value !== undefined && range && (value < range.min || value > range.max)) {
+      issues.push({ fieldId, label, detail: `${range.min}–${range.max}${unit}` });
+    }
+  };
+  if (form.coffeeGrams <= 0) {
+    issues.push({ fieldId: 'coffee-input', label: 'Coffee' });
+  } else if (remainingGrams !== null && form.coffeeGrams > remainingGrams) {
+    issues.push({ fieldId: 'coffee-input', label: 'Coffee', detail: `only ${remainingGrams} g left` });
+  } else {
+    check('coffee-input', 'Coffee', form.coffeeGrams, limits?.coffeeGrams, ' g');
+  }
+  if (form.waterGrams <= 0) {
+    issues.push({ fieldId: 'water-input', label: 'Water' });
+  } else {
+    check('water-input', 'Water', form.waterGrams, limits?.waterGrams, ' g');
+  }
+  if (issues.length === 0 && limits) {
+    const ratio = form.waterGrams / form.coffeeGrams;
+    if (ratio < limits.ratio.min || ratio > limits.ratio.max) {
+      issues.push({
+        fieldId: 'water-input',
+        label: 'Ratio',
+        detail: `1:${limits.ratio.min}–1:${limits.ratio.max}`,
+      });
+    }
+  }
+  check(
+    'grind-input',
+    'Grind setting',
+    form.grindSetting,
+    grinder && { min: grinder.minSetting, max: grinder.maxSetting },
+    ''
+  );
+  check('temperature-input', 'Water temperature', form.waterTempCelsius, limits?.waterTempCelsius, ' °C');
+  return issues;
+}
+
+/** Up to six round ratios inside a method's band. */
+export function ratioChoices(band: { min: number; max: number }): number[] {
+  /** Every multiple of `step` inside the band. */
+  const multiples = (step: number) => {
+    const values: number[] = [];
+    for (let value = Math.ceil(band.min / step) * step; value <= band.max; value += step) {
+      values.push(value);
+    }
+    return values;
+  };
+  const steps = [0.5, 1, 2, 3, 4];
+  return multiples(steps.find((step) => multiples(step).length <= 6) ?? 5);
+}
+
+/** Water for a dose at a ratio, in whole grams. */
+export function waterFor(coffeeGrams: number, ratio: number): number {
+  return Math.round(coffeeGrams * ratio);
+}
+
+/** Change the dose; water follows when it was set by one of the ratio choices. */
+export function withCoffee(form: BrewFormData, coffeeGrams: number, ratios: number[]): Partial<BrewFormData> {
+  const ratio = ratios.find((choice) => waterFor(form.coffeeGrams, choice) === form.waterGrams);
+  return ratio === undefined
+    ? { coffeeGrams }
+    : { coffeeGrams, waterGrams: waterFor(coffeeGrams, ratio) };
+}
+
+/** The amounts that differ from the last brew, e.g. `grind 22 → 24`. */
+export function changesSince(last: Recipe, form: BrewFormData): string[] {
+  const fields = [
+    ['coffee', last.coffeeGrams, form.coffeeGrams, ' g'],
+    ['water', last.waterGrams, form.waterGrams, ' g'],
+    ['grind', last.grindSetting, form.grindSetting, ''],
+    ['temperature', last.waterTempCelsius, form.waterTempCelsius, ' °C'],
+  ] as const;
+  return fields
+    .filter(([, before, after]) => before !== after)
+    .map(([name, before, after, unit]) => `${name} ${before ?? 'none'} → ${after === undefined ? 'none' : `${after}${unit}`}`);
+}
+
+/** One-line amounts, e.g. `15 g : 250 g · 1:16.7 · grind 24`. */
+export function describeAmounts(recipe: Pick<Recipe, 'coffeeGrams' | 'waterGrams' | 'grindSetting'>): string {
+  return `${recipe.coffeeGrams} g : ${recipe.waterGrams} g · ${liveCoffeeRatio(
+    recipe.coffeeGrams,
+    recipe.waterGrams
+  )} · grind ${recipe.grindSetting}`;
 }

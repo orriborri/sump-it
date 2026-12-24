@@ -15,35 +15,14 @@ import {
   Grid2,
   Chip,
   Alert,
+  Link,
 } from '@mui/material';
-import { parseBrewingMethod, type BrewFormData } from '@/lib/brew/recipe';
+import { brewsLeft, brewsLeftLabel, parseBrewingMethod, type BrewFormData } from '@/lib/brew/recipe';
 import { BREWING_METHODS } from '@/lib/brewing-methods';
+import { isFresh } from '@/lib/beans/inventory';
+import type { ActiveBean, Grinder } from '@/lib/api/types';
 
-/**
- * A coffee bean option.
- *
- * Accepts the generated CoffeeBean/Grinder shapes (nullable fields) plus the
- * UI-only `isFresh` hint. Kept structural so the generated types from
- * `@/lib/api/types` assign without conversion.
- */
-interface Bean {
-  id: string;
-  name: string;
-  origin: string;
-  roastDate: string;
-  remainingGrams?: number | null;
-  isFresh?: boolean;
-}
-
-/** A grinder option shown in the equipment selector. */
-interface Grinder {
-  id: string;
-  brand: string;
-  model: string;
-  grinderType: string;
-  minSetting: number;
-  maxSetting: number;
-}
+type Bean = ActiveBean;
 
 /** Props for {@link BeanSelector}. */
 interface BeanSelectorProps {
@@ -67,9 +46,10 @@ interface BeanSelectorProps {
 const BeanOptionLabel: React.FC<{ bean: Bean }> = ({ bean }) => (
   <Box>
     <Typography variant="body1">{bean.name}</Typography>
-    <Typography variant="caption" color="text.secondary">
+    <Typography variant="caption" color="text.secondary" whiteSpace="normal">
       {bean.origin} • {new Date(bean.roastDate).toLocaleDateString()}
-      {bean.remainingGrams !== undefined && ` • ${bean.remainingGrams}g left`}
+      {bean.remainingGrams !== null && ` • ${bean.remainingGrams} g left`}
+      {brewsLeftLabel(bean) && ` • ${brewsLeftLabel(bean)}`}
     </Typography>
   </Box>
 );
@@ -173,7 +153,7 @@ const BeanSelectColumn: React.FC<BeanSelectColumnProps> = ({
       <BeanDropdown beans={beans} beanId={beanId} onChange={onChange} />
       {beans.length === 0 && (
         <Alert severity="warning" sx={{ mt: 1 }}>
-          No coffee beans found. Please add beans first.
+          No beans yet. <Link href="/beans">Add your first bag</Link>
         </Alert>
       )}
     </FormControl>
@@ -181,15 +161,15 @@ const BeanSelectColumn: React.FC<BeanSelectColumnProps> = ({
     {selectedBean && (
       <Box sx={{ mt: 2 }}>
         <Chip
-          label={selectedBean.isFresh ? 'Fresh beans' : 'Aged beans'}
-          color={selectedBean.isFresh ? 'success' : 'default'}
+          label={isFresh(selectedBean.roastDate, new Date()) ? 'Fresh beans' : 'Aged beans'}
+          color={isFresh(selectedBean.roastDate, new Date()) ? 'success' : 'default'}
           size="small"
           sx={{ mr: 1 }}
         />
-        {selectedBean.remainingGrams != null && (
+        {brewsLeftLabel(selectedBean) && (
           <Chip
-            label={`${selectedBean.remainingGrams}g remaining`}
-            color={selectedBean.remainingGrams > 0 ? 'info' : 'error'}
+            label={brewsLeftLabel(selectedBean)}
+            color={brewsLeft(selectedBean) === 0 ? 'error' : 'default'}
             size="small"
           />
         )}
@@ -204,17 +184,14 @@ interface GrinderSelectColumnProps {
   grinders: Grinder[];
   /** The currently selected grinder id. */
   grinderId: string;
-  /** The currently selected grinder, if any. */
-  selectedGrinder?: Grinder;
   /** Handles a change of the selected grinder. */
   onChange: (event: SelectChangeEvent) => void;
 }
 
-/** The grinder selection column: the dropdown plus grinder-detail chips. */
+/** The grinder selection column: the dropdown plus a link to manage them. */
 const GrinderSelectColumn: React.FC<GrinderSelectColumnProps> = ({
   grinders,
   grinderId,
-  selectedGrinder,
   onChange,
 }) => (
   <Grid2 size={{ xs: 12, md: 4 }}>
@@ -223,25 +200,14 @@ const GrinderSelectColumn: React.FC<GrinderSelectColumnProps> = ({
       <GrinderDropdown grinders={grinders} grinderId={grinderId} onChange={onChange} />
       {grinders.length === 0 && (
         <Alert severity="warning" sx={{ mt: 1 }}>
-          No grinders found. Please add a grinder first.
+          No grinders yet. <Link href="/grinders">Add your grinder</Link>
         </Alert>
       )}
     </FormControl>
-
-    {selectedGrinder && (
-      <Box sx={{ mt: 2 }}>
-        <Chip
-          label={selectedGrinder.grinderType}
-          color="primary"
-          size="small"
-          sx={{ mr: 1 }}
-        />
-        <Chip
-          label={`Settings: ${selectedGrinder.minSetting}-${selectedGrinder.maxSetting}`}
-          color="info"
-          size="small"
-        />
-      </Box>
+    {grinders.length > 0 && (
+      <Link href="/grinders" variant="body2" sx={{ display: 'inline-block', mt: 1 }}>
+        Manage grinders
+      </Link>
     )}
   </Grid2>
 );
@@ -254,76 +220,20 @@ interface MethodSelectColumnProps {
   onChange: (event: SelectChangeEvent) => void;
 }
 
-/** The brewing-method selection column: the dropdown plus a method chip. */
+/** The brewing-method selection column: the method dropdown. */
 const MethodSelectColumn: React.FC<MethodSelectColumnProps> = ({ brewingMethod, onChange }) => (
   <Grid2 size={{ xs: 12, md: 4 }}>
     <FormControl fullWidth>
       <InputLabel id="method-select-label">Brewing Method</InputLabel>
       <MethodDropdown brewingMethod={brewingMethod} onChange={onChange} />
     </FormControl>
-
-    {brewingMethod && (
-      <Box sx={{ mt: 2 }}>
-        <Chip
-          label={brewingMethod}
-          color="secondary"
-          size="small"
-        />
-      </Box>
-    )}
   </Grid2>
-);
-
-/** Props for {@link SelectionSummary}. */
-interface SelectionSummaryProps {
-  /** The currently selected bean, if any. */
-  selectedBean?: Bean;
-  /** The currently selected grinder, if any. */
-  selectedGrinder?: Grinder;
-  /** The currently selected brewing method. */
-  brewingMethod: BrewFormData['brewingMethod'];
-}
-
-/** A compact summary of the current bean / grinder / method selection. */
-const SelectionSummary: React.FC<SelectionSummaryProps> = ({
-  selectedBean,
-  selectedGrinder,
-  brewingMethod,
-}) => (
-  <Box sx={{ mt: 4, p: 2, bgcolor: '#F5F5F5', borderRadius: 1 }}>
-    <Typography variant="subtitle2" gutterBottom>
-      Selection Summary:
-    </Typography>
-    <Grid2 container spacing={1}>
-      {selectedBean && (
-        <Grid2 size={{ xs: 12, sm: 4 }}>
-          <Typography variant="body2">
-            <strong>Bean:</strong> {selectedBean.name} ({selectedBean.origin})
-          </Typography>
-        </Grid2>
-      )}
-      {selectedGrinder && (
-        <Grid2 size={{ xs: 12, sm: 4 }}>
-          <Typography variant="body2">
-            <strong>Grinder:</strong> {selectedGrinder.brand} {selectedGrinder.model}
-          </Typography>
-        </Grid2>
-      )}
-      {brewingMethod && (
-        <Grid2 size={{ xs: 12, sm: 4 }}>
-          <Typography variant="body2">
-            <strong>Method:</strong> {brewingMethod}
-          </Typography>
-        </Grid2>
-      )}
-    </Grid2>
-  </Box>
 );
 
 /**
  * The equipment-selection step of the brew workflow. Lets the user pick a
- * coffee bean, a grinder and a brewing method, surfaces freshness / range
- * chips for the current choices, and shows a combined selection summary.
+ * coffee bean, a grinder and a brewing method, and shows how
+ * fresh the bean is and how many brews are left in the bag.
  */
 export function BeanSelector({
   formData,
@@ -348,7 +258,6 @@ export function BeanSelector({
   };
 
   const selectedBean = beans.find(b => b.id === formData.beanId);
-  const selectedGrinder = grinders.find(g => g.id === formData.grinderId);
 
   if (isLoading) {
     return (
@@ -360,10 +269,6 @@ export function BeanSelector({
 
   return (
     <Box>
-      <Typography variant="h6" gutterBottom sx={{ color: '#2C1810', mb: 3 }}>
-        Select Your Equipment
-      </Typography>
-
       <Grid2 container spacing={3}>
         {/* Coffee Bean Selection */}
         <BeanSelectColumn
@@ -377,7 +282,6 @@ export function BeanSelector({
         <GrinderSelectColumn
           grinders={grinders}
           grinderId={formData.grinderId}
-          selectedGrinder={selectedGrinder}
           onChange={handleGrinderChange}
         />
 
@@ -387,15 +291,6 @@ export function BeanSelector({
           onChange={handleMethodChange}
         />
       </Grid2>
-
-      {/* Selection Summary */}
-      {(selectedBean || selectedGrinder || formData.brewingMethod) && (
-        <SelectionSummary
-          selectedBean={selectedBean}
-          selectedGrinder={selectedGrinder}
-          brewingMethod={formData.brewingMethod}
-        />
-      )}
     </Box>
   );
 }

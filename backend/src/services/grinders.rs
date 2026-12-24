@@ -7,12 +7,12 @@
 //! defined and unit-tested in the library; `create_grinder`/`update_grinder`
 //! enforce them BEFORE any SQL so the service owns the write invariants.
 
+use anyhow::{Context, Result};
 use chrono::Utc;
 use sqlx::PgPool;
 use uuid::Uuid;
-use anyhow::{Result, Context};
 
-use crate::models::{Grinder, CreateGrinderRequest};
+use crate::models::{CreateGrinderRequest, Grinder};
 use crate::services::{validate_write, WriteError};
 use crate::validation::{validate_grinder_setting_range, ValidationErrorType};
 
@@ -34,6 +34,9 @@ impl<'a> GrinderService<'a> {
     }
 
     /// List grinders with pagination, newest first.
+    ///
+    /// Only returns active grinders (is_active = true); retired grinders are
+    /// excluded so callers never see them in the normal listing.
     pub async fn list_grinders(
         &self,
         page: Option<i32>,
@@ -49,18 +52,20 @@ impl<'a> GrinderService<'a> {
         let limit = pagination.limit;
         let offset = pagination.offset;
 
-        let total: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM grinders"#)
-            .fetch_one(self.pool)
-            .await
-            .context("Failed to count grinders")?;
+        let total: i64 =
+            sqlx::query_scalar(r#"SELECT COUNT(*) FROM grinders WHERE is_active = true"#)
+                .fetch_one(self.pool)
+                .await
+                .context("Failed to count grinders")?;
 
         let grinders = sqlx::query_as::<_, Grinder>(
             r#"
             SELECT
                 id, brand, model, grinder_type,
                 min_setting, max_setting, scale_type, description,
-                created_at, updated_at
+                is_active, created_at, updated_at
             FROM grinders
+            WHERE is_active = true
             ORDER BY created_at DESC, brand ASC
             LIMIT $1 OFFSET $2
             "#,
@@ -95,7 +100,7 @@ impl<'a> GrinderService<'a> {
             RETURNING
                 id, brand, model, grinder_type,
                 min_setting, max_setting, scale_type, description,
-                created_at, updated_at
+                is_active, created_at, updated_at
             "#,
         )
         .bind(Uuid::new_v4())
@@ -117,15 +122,18 @@ impl<'a> GrinderService<'a> {
     }
 
     /// Get a specific grinder by ID.
+    ///
+    /// Returns `None` for retired grinders (is_active = false) as well as
+    /// grinders that do not exist, keeping the same 404 semantic as before.
     pub async fn get_grinder(&self, id: Uuid) -> Result<Option<Grinder>> {
         let grinder = sqlx::query_as::<_, Grinder>(
             r#"
             SELECT
                 id, brand, model, grinder_type,
                 min_setting, max_setting, scale_type, description,
-                created_at, updated_at
+                is_active, created_at, updated_at
             FROM grinders
-            WHERE id = $1
+            WHERE id = $1 AND is_active = true
             "#,
         )
         .bind(id)
@@ -136,11 +144,11 @@ impl<'a> GrinderService<'a> {
         Ok(grinder)
     }
 
-
     /// Update an existing grinder.
     ///
     /// Applies the same validation as [`Self::create_grinder`] BEFORE any
-    /// database access.
+    /// database access. Only active grinders (is_active = true) can be updated;
+    /// updating a retired grinder returns `None` (same 404 semantic as not found).
     pub async fn update_grinder(
         &self,
         id: Uuid,
@@ -161,11 +169,11 @@ impl<'a> GrinderService<'a> {
                 scale_type = $7,
                 description = $8,
                 updated_at = $9
-            WHERE id = $1
+            WHERE id = $1 AND is_active = true
             RETURNING
                 id, brand, model, grinder_type,
                 min_setting, max_setting, scale_type, description,
-                created_at, updated_at
+                is_active, created_at, updated_at
             "#,
         )
         .bind(id)
@@ -185,13 +193,21 @@ impl<'a> GrinderService<'a> {
         Ok(grinder)
     }
 
-    /// Delete a grinder (hard delete; grinders have no soft-delete column).
+    /// Retire a grinder (soft-delete: sets is_active = false).
+    ///
+    /// Returns `true` if the grinder was active and is now retired, `false` if
+    /// it was already retired or did not exist. The grinder row is preserved so
+    /// historical brewing sessions that reference it remain intact (issue #165).
     pub async fn delete_grinder(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query(r#"DELETE FROM grinders WHERE id = $1"#)
-            .bind(id)
-            .execute(self.pool)
-            .await
-            .context("Failed to delete grinder")?;
+        let now = Utc::now();
+        let result = sqlx::query(
+            r#"UPDATE grinders SET is_active = false, updated_at = $2 WHERE id = $1 AND is_active = true"#,
+        )
+        .bind(id)
+        .bind(now)
+        .execute(self.pool)
+        .await
+        .context("Failed to retire grinder")?;
 
         Ok(result.rows_affected() > 0)
     }
@@ -229,25 +245,36 @@ mod tests {
     #[tokio::test]
     async fn create_grinder_rejects_max_not_above_min_as_rule_violation() {
         let pool = unreachable_pool();
-        let request = CreateGrinderRequest { min_setting: 40, max_setting: 40, ..valid_request() };
+        let request = CreateGrinderRequest {
+            min_setting: 40,
+            max_setting: 40,
+            ..valid_request()
+        };
 
-        let err = GrinderService::new(&pool).create_grinder(request).await.unwrap_err();
+        let err = GrinderService::new(&pool)
+            .create_grinder(request)
+            .await
+            .unwrap_err();
 
-        assert!(
-            matches!(
-                &err,
-                WriteError::Rule(ValidationErrorType::Validation(message))
-                    if message == "Maximum setting (40) must be greater than minimum setting (40)"
-            )
-        );
+        assert!(matches!(
+            &err,
+            WriteError::Rule(ValidationErrorType::Validation(message))
+                if message == "Maximum setting (40) must be greater than minimum setting (40)"
+        ));
     }
 
     #[tokio::test]
     async fn create_grinder_rejects_empty_brand_as_invalid_fields() {
         let pool = unreachable_pool();
-        let request = CreateGrinderRequest { brand: String::default(), ..valid_request() };
+        let request = CreateGrinderRequest {
+            brand: String::default(),
+            ..valid_request()
+        };
 
-        let err = GrinderService::new(&pool).create_grinder(request).await.unwrap_err();
+        let err = GrinderService::new(&pool)
+            .create_grinder(request)
+            .await
+            .unwrap_err();
 
         assert!(matches!(err, WriteError::InvalidFields(ref details) if details.contains("brand")));
     }
@@ -255,26 +282,30 @@ mod tests {
     #[tokio::test]
     async fn update_grinder_rejects_negative_min_setting_as_rule_violation() {
         let pool = unreachable_pool();
-        let request = CreateGrinderRequest { min_setting: -1, ..valid_request() };
+        let request = CreateGrinderRequest {
+            min_setting: -1,
+            ..valid_request()
+        };
 
         let err = GrinderService::new(&pool)
             .update_grinder(Uuid::new_v4(), request)
             .await
             .unwrap_err();
 
-        assert!(
-            matches!(
-                &err,
-                WriteError::Rule(ValidationErrorType::Validation(message))
-                    if message == "Minimum setting must be non-negative"
-            )
-        );
+        assert!(matches!(
+            &err,
+            WriteError::Rule(ValidationErrorType::Validation(message))
+                if message == "Minimum setting must be non-negative"
+        ));
     }
 
     #[tokio::test]
     async fn update_grinder_rejects_overlong_model_as_invalid_fields() {
         let pool = unreachable_pool();
-        let request = CreateGrinderRequest { model: "x".repeat(101), ..valid_request() };
+        let request = CreateGrinderRequest {
+            model: "x".repeat(101),
+            ..valid_request()
+        };
 
         let err = GrinderService::new(&pool)
             .update_grinder(Uuid::new_v4(), request)

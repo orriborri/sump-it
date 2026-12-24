@@ -5,4 +5,8 @@ import type { GrinderType } from "./GrinderType";
 /**
  * Filter for brewing sessions (from rustyCoffy)
  */
-export type SessionFilter = { beanOrigin: string | null, roastDateFrom: string | null, roastDateTo: string | null, grinderType: GrinderType | null, brewingMethod: BrewingMethod | null, ratingMin: number | null, limit: number | null, offset: number | null, };
+export type SessionFilter = { beanOrigin: string | null, roastDateFrom: string | null, roastDateTo: string | null, grinderType: GrinderType | null, brewingMethod: BrewingMethod | null, ratingMin: number | null, beanId: string | null, brewedFrom: string | null, 
+/**
+ * Exclusive, so adjoining ranges never share a brew.
+ */
+brewedBefore: string | null, inProgress: boolean | null, limit: number | null, offset: number | null, };

@@ -1,289 +1,387 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import type { BrewingSession, SessionListItem } from '@/lib/api/types';
+import { brewAgainHref, UNREACHABLE_MESSAGE } from '@/lib/brew/recipe';
+import { saveHousehold } from '@/lib/household/names';
+import { makeBean, makeGrinder, makeMethods, makeSession } from '@/test/fixtures';
+
 import { BrewWorkflow, type BrewClient } from './BrewWorkflow';
-import { UNREACHABLE_MESSAGE } from '@/lib/brew/recipe';
-import type { ApiResponse } from '@/lib/trpc/client';
-import type { BrewingSession, CoffeeBean, Grinder, PaginatedResponse } from '@/lib/api/types';
 
-function bean(overrides: Partial<CoffeeBean> = {}): CoffeeBean {
+function page<T>(items: T[]) {
+  return { data: { items, total: items.length, page: 1, pageSize: 50, hasMore: false } };
+}
+
+const lastBrew = makeSession({ id: 'last', coffeeGrams: 15, waterGrams: 240, grindSetting: 24, rating: 8.5 });
+
+/** A client whose answers can be replaced per test. */
+function makeClient() {
   return {
-    id: 'bean-1',
-    name: 'Ethiopia Yirgacheffe',
-    origin: 'Ethiopia',
-    roastDate: '2026-06-01',
-    purchaseDate: '2026-06-02',
-    remainingGrams: 250,
-    variety: null,
-    processingMethod: null,
-    isActive: true,
-    createdAt: '2026-06-02T00:00:00Z',
-    updatedAt: '2026-06-02T00:00:00Z',
-    ...overrides,
-  };
-}
-
-function grinder(overrides: Partial<Grinder> = {}): Grinder {
-  return {
-    id: 'grinder-1',
-    brand: 'Comandante',
-    model: 'C40',
-    grinderType: 'BurrConical',
-    minSetting: 0,
-    maxSetting: 40,
-    scaleType: 'step',
-    description: null,
-    createdAt: '2026-01-01T00:00:00Z',
-    updatedAt: '2026-01-01T00:00:00Z',
-    ...overrides,
-  };
-}
-
-const ok = <T,>(data: T): Promise<ApiResponse<T>> => Promise.resolve({ data });
-
-function page<T>(items: T[]): PaginatedResponse<T> {
-  return { items, total: items.length, page: 1, pageSize: 5, hasMore: false };
-}
-
-function makeClient(overrides: Partial<{
-  getActive: BrewClient['beans']['getActive'];
-  listGrinders: BrewClient['grinders']['list'];
-  listSessions: BrewClient['sessions']['list'];
-  create: BrewClient['sessions']['create'];
-}> = {}): { client: BrewClient; create: ReturnType<typeof vi.fn> } {
-  const create =
-    overrides.create ??
-    vi.fn((_data) => ok<BrewingSession>({} as BrewingSession));
-  const client: BrewClient = {
-    beans: { getActive: overrides.getActive ?? (() => ok<CoffeeBean[]>([bean()])) },
-    grinders: { list: overrides.listGrinders ?? (() => ok(page([grinder()]))) },
+    beans: { getActive: vi.fn<BrewClient['beans']['getActive']>(async () => ({ data: [makeBean()] })) },
+    grinders: { list: vi.fn<BrewClient['grinders']['list']>(async () => page([makeGrinder()])) },
+    methods: { list: vi.fn<BrewClient['methods']['list']>(async () => ({ data: makeMethods() })) },
     sessions: {
-      list: overrides.listSessions ?? (() => ok(page<BrewingSession>([]))),
-      create: create as BrewClient['sessions']['create'],
+      list: vi.fn<BrewClient['sessions']['list']>(async () => page<SessionListItem>([])),
+      create: vi.fn<BrewClient['sessions']['create']>(async () => ({ data: makeSession({ id: 'new' }) })),
+      recordResult: vi.fn<BrewClient['sessions']['recordResult']>(async () => ({
+        data: {} as BrewingSession,
+      })),
+      delete: vi.fn<BrewClient['sessions']['delete']>(async () => ({ data: undefined })),
     },
   };
-  return { client, create: create as ReturnType<typeof vi.fn> };
 }
 
-/** Completes the equipment step so the workflow can advance. */
-async function chooseEquipment(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByLabelText('Coffee Bean'));
-  await user.click(within(screen.getByRole('listbox')).getByText('Ethiopia Yirgacheffe'));
-  await user.click(screen.getByLabelText('Grinder'));
-  await user.click(within(screen.getByRole('listbox')).getByText('Comandante C40'));
-  await user.click(screen.getByLabelText('Brewing Method'));
-  await user.click(within(screen.getByRole('listbox')).getByText('Espresso'));
+let client: ReturnType<typeof makeClient>;
+let user: ReturnType<typeof userEvent.setup>;
+
+const press = (name: string | RegExp) => user.click(screen.getByRole('button', { name }));
+const field = (name: string) => screen.getByLabelText(name);
+const pick = async (label: string, option: string) => {
+  await user.click(field(label));
+  await user.click(within(screen.getByRole('listbox')).getByText(option));
+};
+
+/** Render and wait until the equipment has loaded. */
+async function open(search = '') {
+  window.history.replaceState(null, '', `/brew${search}`);
+  render(<BrewWorkflow client={client} />);
+  await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
 }
 
-describe('BrewWorkflow', () => {
-  it('loads data and renders the first step with a disabled Next', async () => {
-    const { client } = makeClient();
-    render(<BrewWorkflow client={client} />);
-    await waitFor(() => expect(screen.getByLabelText('Coffee Bean')).toBeInTheDocument());
-    // Equipment not yet chosen: Next is disabled and the hint shows.
+/** Go from an empty form to a running brew. */
+async function startBrew() {
+  await open();
+  await pick('Coffee Bean', 'Yirgacheffe');
+  await pick('Grinder', 'Comandante C40');
+  await pick('Brewing Method', 'V60');
+  await press('Next');
+  await press('Start brew');
+  await screen.findByRole('timer');
+}
+
+beforeEach(() => {
+  client = makeClient();
+  user = userEvent.setup();
+  window.localStorage.clear();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('starting a brew', () => {
+  it('names what is missing and opens the field', async () => {
+    await open();
     expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
-    expect(
-      screen.getByText('Please complete all required fields before proceeding.')
-    ).toBeInTheDocument();
+    await press('Grinder');
+    await user.click(within(screen.getByRole('listbox')).getByText('Comandante C40'));
+    expect(screen.queryByRole('button', { name: 'Grinder' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Coffee bean' })).toBeInTheDocument();
   });
 
-  it('shows a friendly error when the initial load fails', async () => {
-    const { client } = makeClient({
-      getActive: () => Promise.resolve({ error: 'Failed to fetch' }),
+  it('fills in a dose the method accepts, and blocks one it does not', async () => {
+    await open();
+    await pick('Coffee Bean', 'Yirgacheffe');
+    await pick('Grinder', 'Comandante C40');
+    await pick('Brewing Method', 'Espresso');
+    await press('Next');
+    expect(field('Coffee')).toHaveValue(18);
+    expect(field('Water')).toHaveValue(36);
+    await user.clear(field('Water'));
+    await user.type(field('Water'), '320');
+    expect(screen.getByRole('button', { name: 'Start brew' })).toBeDisabled();
+    await press('Water: 10–75 g');
+    expect(field('Water')).toHaveFocus();
+    await press('Back');
+    expect(field('Coffee Bean')).toBeInTheDocument();
+  });
+
+  it('saves the brew as in progress and summarises the choices', async () => {
+    await startBrew();
+    expect(client.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({ beanId: 'bean-1', brewingMethod: 'V60', inProgress: true, rating: null })
+    );
+    expect(screen.getByText('✓ Yirgacheffe · Comandante C40 · V60')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Brew & rate' })).toHaveFocus();
+    expect(screen.getByText('Step 3 of 3. 20 g : 320 g · 1:16.0 · grind 20')).toBeInTheDocument();
+  });
+
+  it.each([
+    [async () => ({ error: 'Insufficient bean quantity: 5g available, 20g required' }), /5g available/],
+    [async () => ({ error: 'Failed to fetch' }), UNREACHABLE_MESSAGE],
+    [() => Promise.reject(new Error('Failed to fetch')), UNREACHABLE_MESSAGE],
+    // skipcq: JS-0114
+    [() => Promise.reject('boom'), 'Something went wrong. Try again.'],
+  ])('stays on the amounts when it cannot start (%#)', async (create, message) => {
+    client.sessions.create.mockImplementation(create);
+    await open();
+    await pick('Coffee Bean', 'Yirgacheffe');
+    await pick('Grinder', 'Comandante C40');
+    await pick('Brewing Method', 'V60');
+    await press('Next');
+    await press('Start brew');
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start brew' })).toBeEnabled();
+  });
+});
+
+describe('starting from an earlier brew', () => {
+  beforeEach(() => {
+    client.beans.getActive.mockResolvedValue({
+      data: [
+        makeBean({ lastBrew }),
+        makeBean({ id: 'bean-2', name: 'Huila', lastBrew: { ...lastBrew, beanId: 'bean-2', createdAt: '2026-05-01T00:00:00Z', rating: null } }),
+        makeBean({ id: 'bean-3', name: 'New bag' }),
+      ],
     });
-    render(<BrewWorkflow client={client} />);
-    await waitFor(() => expect(screen.getByText(UNREACHABLE_MESSAGE)).toBeInTheDocument());
   });
 
-  it('gates past equipment only once bean, grinder and method are chosen', async () => {
-    const user = userEvent.setup();
-    const { client } = makeClient();
-    render(<BrewWorkflow client={client} />);
-    await waitFor(() => screen.getByLabelText('Coffee Bean'));
-
-    await chooseEquipment(user);
-    const next = screen.getByRole('button', { name: 'Next' });
-    await waitFor(() => expect(next).toBeEnabled());
-    await user.click(next);
-
-    // Now on the parameters step: the live ratio is visible.
-    expect(await screen.findByLabelText('coffee-ratio')).toBeInTheDocument();
-  });
-
-  it('navigates back to the previous step', async () => {
-    const user = userEvent.setup();
-    const { client } = makeClient();
-    render(<BrewWorkflow client={client} />);
-    await waitFor(() => screen.getByLabelText('Coffee Bean'));
-    await chooseEquipment(user);
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await screen.findByLabelText('coffee-ratio');
-
-    await user.click(screen.getByRole('button', { name: 'Back' }));
-    // Back on the equipment step.
-    expect(await screen.findByLabelText('Coffee Bean')).toBeInTheDocument();
-  });
-
-  it('saves a brew and shows the success snackbar', async () => {
-    const user = userEvent.setup();
-    const { client, create } = makeClient();
-    render(<BrewWorkflow client={client} />);
-    await waitFor(() => screen.getByLabelText('Coffee Bean'));
-
-    await chooseEquipment(user);
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await screen.findByLabelText('coffee-ratio');
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-
-    await user.click(await screen.findByRole('button', { name: 'Save Brew Session' }));
-
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-    expect(create.mock.calls[0][0].brewingMethod).toBe('Espresso');
-    expect(await screen.findByText('Brewing session saved.')).toBeInTheDocument();
-  });
-
-  it('dismisses the success snackbar on clickaway', async () => {
-    const user = userEvent.setup();
-    const { client } = makeClient();
-    render(<BrewWorkflow client={client} />);
-    await waitFor(() => screen.getByLabelText('Coffee Bean'));
-
-    await chooseEquipment(user);
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await screen.findByLabelText('coffee-ratio');
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await user.click(await screen.findByRole('button', { name: 'Save Brew Session' }));
-
-    await screen.findByText('Brewing session saved.');
-    // Clicking away from the Snackbar invokes its onClose, clearing the message.
-    await user.click(document.body);
-    await waitFor(() =>
-      expect(screen.queryByText('Brewing session saved.')).not.toBeInTheDocument()
+  it('repeats the newest brew in two taps', async () => {
+    await open();
+    expect(screen.getByText('Yirgacheffe · V60 · 8.5')).toBeInTheDocument();
+    await press('Repeat this brew');
+    expect(screen.getByText('Same as last time.')).toBeInTheDocument();
+    await press('Start brew');
+    expect(client.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({ coffeeGrams: 15, waterGrams: 240, grindSetting: 24 })
     );
   });
 
-  it('shows the backend error when the save is rejected (insufficient quantity)', async () => {
-    const user = userEvent.setup();
-    const message = 'Insufficient bean quantity: 5g available, 18g required';
-    const { client } = makeClient({ create: vi.fn(() => Promise.resolve({ error: message })) });
-    render(<BrewWorkflow client={client} />);
-    await waitFor(() => screen.getByLabelText('Coffee Bean'));
-
-    await chooseEquipment(user);
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await screen.findByLabelText('coffee-ratio');
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await user.click(await screen.findByRole('button', { name: 'Save Brew Session' }));
-
-    expect(await screen.findByText(message)).toBeInTheDocument();
+  it('offers an unrated brew too', async () => {
+    client.beans.getActive.mockResolvedValue({ data: [makeBean({ lastBrew: { ...lastBrew, rating: null } })] });
+    await open();
+    expect(screen.getByText('Yirgacheffe · V60')).toBeInTheDocument();
   });
 
-  it('does not stay stuck loading when an injected load call rejects', async () => {
-    // Defend the seam: the BrewClient contract says adapters never reject, but
-    // an injected adapter that rejects must not leave the workflow loading.
-    const { client } = makeClient({
-      getActive: vi.fn(() => Promise.reject(new Error('adapter blew up'))),
-    });
-    render(<BrewWorkflow client={client} />);
+  it('fills in a bean’s last recipe, and drops it when the method changes', async () => {
+    await open();
+    await pick('Coffee Bean', 'Huila');
+    await press('Next');
+    expect(field('Coffee')).toHaveValue(15);
+    await press('Back');
+    await pick('Brewing Method', 'Espresso');
+    await press('Next');
+    expect(field('Coffee')).toHaveValue(18);
+    expect(screen.queryByText(/last time/)).not.toBeInTheDocument();
+    await press('Back');
+    await pick('Brewing Method', 'V60');
+    await press('Next');
+    expect(field('Coffee')).toHaveValue(15);
+  });
 
-    // Loading resolved: the equipment step renders rather than hanging...
-    await waitFor(() => expect(screen.getByLabelText('Coffee Bean')).toBeInTheDocument());
-    // ...and the rejection is surfaced as the friendly unreachable message.
+  it('remembers the grind of each grinder', async () => {
+    client.grinders.list.mockResolvedValue(page([makeGrinder(), makeGrinder({ id: 'g2', brand: 'Baratza', model: 'Encore' })]));
+    client.sessions.list.mockResolvedValue(page([makeSession({ grinderId: 'g2', grindSetting: 14 })]));
+    await open();
+    await pick('Coffee Bean', 'New bag');
+    await pick('Brewing Method', 'V60');
+    await pick('Grinder', 'Baratza Encore');
+    await press('Next');
+    expect(field('Grind setting')).toHaveValue(14);
+  });
+
+  it('opens a Brew again link filled in, without logging anything', async () => {
+    await open(brewAgainHref(lastBrew).replace('/brew', ''));
+    await press('Next');
+    expect(field('Grind setting')).toHaveValue(24);
+    expect(client.sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('asks again for equipment that is gone', async () => {
+    await open('?beanId=gone&grinderId=gone&brewingMethod=V60');
+    expect(screen.getByRole('button', { name: 'Coffee bean' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Grinder' })).toBeInTheDocument();
+  });
+
+  it('keeps the amounts when the limits could not be loaded', async () => {
+    client.methods.list.mockResolvedValue({ error: 'nope' });
+    await open();
+    await pick('Coffee Bean', 'New bag');
+    await pick('Brewing Method', 'Espresso');
+    await pick('Grinder', 'Comandante C40');
+    await press('Next');
+    expect(field('Coffee')).toHaveValue(20);
+    expect(screen.queryByText(UNREACHABLE_MESSAGE)).not.toBeInTheDocument();
+  });
+});
+
+describe('finishing a brew', () => {
+  it('saves the result and offers the page for the next brew', async () => {
+    await startBrew();
+    await press('Stop');
+    await press('Rating 8');
+    await press('Save brew');
+    expect(client.sessions.recordResult).toHaveBeenCalledWith(
+      'new',
+      expect.objectContaining({ rating: 8, brewTimeSeconds: expect.any(Number) })
+    );
+    expect(await screen.findByText('Brew saved.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+  });
+
+  it('keeps the result on screen when saving fails', async () => {
+    client.sessions.recordResult.mockResolvedValue({ error: 'Failed to fetch' });
+    await startBrew();
+    await press('Rating 8');
+    await press('Save brew');
+    expect(await screen.findByText(UNREACHABLE_MESSAGE)).toBeInTheDocument();
+    expect(screen.getByText('Rating: 8.0 / 10')).toBeInTheDocument();
+  });
+
+  it('reopens the same brew on Undo', async () => {
+    await startBrew();
+    await press('Rating 8');
+    await press('Save brew');
+    await screen.findByText('Brew saved.');
+    // A stray tap elsewhere keeps the offer open.
+    await user.click(document.body);
+    await press('Undo');
+    expect(screen.getByText('Rating: 8.0 / 10')).toBeInTheDocument();
+    await press('Save brew');
+    expect(client.sessions.recordResult).toHaveBeenCalledTimes(2);
+    expect(client.sessions.recordResult).toHaveBeenLastCalledWith('new', expect.objectContaining({ rating: 8 }));
+    expect(client.sessions.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts the Undo offer away on Escape', async () => {
+    await startBrew();
+    await press('Save brew');
+    await screen.findByText('Brew saved.');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByText('Brew saved.')).not.toBeInTheDocument());
+  });
+
+  it('deletes a cancelled brew but keeps its recipe', async () => {
+    await startBrew();
+    await press('Rating 8');
+    await press('Cancel brew');
+    expect(client.sessions.delete).toHaveBeenCalledWith('new');
+    expect(await screen.findByRole('button', { name: 'Start brew' })).toBeEnabled();
+    await press('Start brew');
+    await screen.findByRole('timer');
+    expect(screen.getByText('Rating: not rated')).toBeInTheDocument();
+  });
+
+  it('restarts the timer', async () => {
+    await startBrew();
+    await press('Stop');
+    await press('Restart');
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+  });
+});
+
+describe('a brew left open', () => {
+  const openBrew = makeSession({
+    id: 'open',
+    inProgress: true,
+    brewedBy: 'Sam',
+    brewTimeSeconds: 200,
+  });
+
+  it('can be finished after a reload', async () => {
+    client.sessions.list.mockResolvedValue(page([openBrew]));
+    await open();
+    await press('Finish brew');
+    expect(screen.getByRole('timer')).toHaveTextContent('3:20');
+    await press('Save brew');
+    expect(client.sessions.recordResult).toHaveBeenCalledWith('open', expect.anything());
+  });
+
+  it('keeps counting from when it was started', async () => {
+    const createdAt = new Date(Date.now() - 60_000).toISOString();
+    client.sessions.list.mockResolvedValue(
+      page([{ ...openBrew, brewTimeSeconds: null, brewedBy: null, createdAt }])
+    );
+    await open();
+    await press('Finish brew');
+    expect(screen.getByRole('timer')).toHaveTextContent(/^1:0/);
+  });
+
+  it('can be discarded', async () => {
+    client.sessions.list.mockResolvedValueOnce(page([openBrew]));
+    await open();
+    await press('Discard');
+    expect(client.sessions.delete).toHaveBeenCalledWith('open');
+    await waitFor(() => expect(screen.queryByText('Brew in progress')).not.toBeInTheDocument());
+  });
+});
+
+describe('the one-sentence view', () => {
+  it('starts a brew from one screen and is remembered', async () => {
+    await open();
+    await press('Show as one sentence');
+    expect(window.localStorage.getItem('sump-it.brew-view')).toBe('sentence');
+    expect(screen.getByRole('button', { name: 'Start brew' })).toBeDisabled();
+    await user.selectOptions(field('Coffee bean'), 'Yirgacheffe');
+    await user.selectOptions(field('Grinder'), 'Comandante C40');
+    await user.selectOptions(field('Brewing method'), 'Espresso');
+    expect(field('Coffee')).toHaveValue(18);
+    await user.clear(field('Grind setting'));
+    await user.type(field('Grind setting'), '9');
+    await press('Start brew');
+    expect(client.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({ brewingMethod: 'Espresso', grindSetting: 9 })
+    );
+    expect(await screen.findByRole('timer')).toBeInTheDocument();
+  });
+
+  it('opens in the remembered view and repeats a brew there', async () => {
+    window.localStorage.setItem('sump-it.brew-view', 'sentence');
+    client.beans.getActive.mockResolvedValue({ data: [makeBean({ lastBrew })] });
+    await open();
+    await press('Repeat this brew');
+    expect(field('Grind setting')).toHaveValue(24);
+    await press('Show as steps');
+    expect(field('Coffee Bean')).toBeInTheDocument();
+  });
+});
+
+describe('two coffee drinkers', () => {
+  it('stores names and suggests whoever did not brew last', async () => {
+    client.sessions.list.mockResolvedValue(page([makeSession({ brewedBy: 'Sam' })]));
+    await open();
+    await press('Two coffee drinkers? Add names');
+    await user.type(field('First person'), 'Sam');
+    await user.type(field('Second person'), 'Alex');
+    await press('Save names');
+    expect(screen.getByRole('button', { name: 'Alex' })).toHaveAttribute('aria-pressed', 'true');
+    await press('Sam');
+    expect(screen.getByRole('button', { name: 'Sam' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('can change the names', async () => {
+    saveHousehold(['Sam', 'Alex']);
+    await open();
+    await press('Change names');
+    expect(field('Second person')).toHaveValue('Alex');
+    await user.clear(field('Second person'));
+    await press('Save names');
+    await press('Two coffee drinkers? Add names');
+    expect(field('First person')).toHaveValue('Sam');
+  });
+});
+
+describe('loading', () => {
+  it.each([
+    async () => ({ error: 'Failed to fetch' }),
+    () => Promise.reject(new Error('adapter blew up')),
+  ])('explains a failure and tries again (%#)', async (getActive) => {
+    client.beans.getActive.mockImplementationOnce(getActive);
+    await open();
     expect(screen.getByText(UNREACHABLE_MESSAGE)).toBeInTheDocument();
+    await press('Try again');
+    await waitFor(() => expect(screen.queryByText(UNREACHABLE_MESSAGE)).not.toBeInTheDocument());
   });
 
-  it('routes a rejecting save through friendly error handling without success/reset', async () => {
-    const user = userEvent.setup();
-    const { client, create } = makeClient({
-      create: vi.fn(() => Promise.reject(new Error('Failed to fetch'))),
-    });
-    render(<BrewWorkflow client={client} />);
-    await waitFor(() => screen.getByLabelText('Coffee Bean'));
-
-    await chooseEquipment(user);
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await screen.findByLabelText('coffee-ratio');
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await user.click(await screen.findByRole('button', { name: 'Save Brew Session' }));
-
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-    // Thrown value routed through toFriendlyError (network hint -> unreachable).
-    expect(await screen.findByText(UNREACHABLE_MESSAGE)).toBeInTheDocument();
-    // No success snackbar and the form is not reset (still on the feedback step).
-    expect(screen.queryByText('Brewing session saved.')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Brew Session' })).toBeInTheDocument();
-  });
-
-  it('routes a rejecting save with a non-Error value through a generic message', async () => {
-    const user = userEvent.setup();
-    const { client } = makeClient({
-      // Intentional: this pins the adapter boundary's unknown-rejection fallback.
-      // skipcq: JS-0114
-      create: vi.fn(() => Promise.reject('boom')),
-    });
-    render(<BrewWorkflow client={client} />);
-    await waitFor(() => screen.getByLabelText('Coffee Bean'));
-
-    await chooseEquipment(user);
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await screen.findByLabelText('coffee-ratio');
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await user.click(await screen.findByRole('button', { name: 'Save Brew Session' }));
-
-    // Non-Error reject -> generic message (not a network hint, so passes through).
-    expect(await screen.findByText('Failed to save brew session')).toBeInTheDocument();
-    expect(screen.queryByText('Brewing session saved.')).not.toBeInTheDocument();
-  });
-
-  it('shows a friendly error when the save hits a network failure', async () => {
-    const user = userEvent.setup();
-    const { client } = makeClient({
-      create: vi.fn(() => Promise.resolve({ error: 'Failed to fetch' })),
-    });
-    render(<BrewWorkflow client={client} />);
-    await waitFor(() => screen.getByLabelText('Coffee Bean'));
-
-    await chooseEquipment(user);
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await screen.findByLabelText('coffee-ratio');
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await user.click(await screen.findByRole('button', { name: 'Save Brew Session' }));
-
-    expect(await screen.findByText(UNREACHABLE_MESSAGE)).toBeInTheDocument();
-  });
-
-  it('includes a chosen rating and notes in the saved request', async () => {
-    const user = userEvent.setup();
-    const { client, create } = makeClient();
-    render(<BrewWorkflow client={client} />);
-    await waitFor(() => screen.getByLabelText('Coffee Bean'));
-
-    await chooseEquipment(user);
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await screen.findByLabelText('coffee-ratio');
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-
-    // Pick a rating and type tasting notes on the feedback step.
-    await user.click(await screen.findByLabelText('Rating'));
-    await user.click(within(screen.getByRole('listbox')).getByText('7.5'));
-    await user.type(screen.getByLabelText('Tasting notes'), 'Chocolatey');
-
-    await user.click(screen.getByRole('button', { name: 'Save Brew Session' }));
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-    expect(create.mock.calls[0][0].rating).toBe(7.5);
-    expect(create.mock.calls[0][0].tastingNotes).toBe('Chocolatey');
+  it('treats empty answers as no equipment', async () => {
+    client.beans.getActive.mockResolvedValue({ data: undefined });
+    client.grinders.list.mockResolvedValue({ data: undefined });
+    client.sessions.list.mockResolvedValue({ data: undefined });
+    await open();
+    expect(screen.getByRole('link', { name: 'Add your first bag' })).toBeInTheDocument();
   });
 
   it('defaults to the real client when none is injected', async () => {
-    // No client prop: exercises the default parameter. Stub fetch so the real
-    // client surfaces an error (proving the workflow mounted end to end).
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => Promise.reject(new Error('network disabled in test')))
-    );
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('network disabled in test'))));
     render(<BrewWorkflow />);
-    await waitFor(() => expect(screen.getByText(UNREACHABLE_MESSAGE)).toBeInTheDocument());
-    vi.unstubAllGlobals();
+    expect(await screen.findByText(UNREACHABLE_MESSAGE)).toBeInTheDocument();
   });
 });

@@ -57,13 +57,21 @@ export default defineConfig({
         'lib/sessions/history.ts',
         'app/sessions/SessionHistory.tsx',
         'app/sessions/page.tsx',
+        // Design review, 2026-12-24.
+        'app/sessions/GrindChart.tsx',
+        'app/board/KitchenBoard.tsx',
+        'app/board/page.tsx',
+        'app/shared/*.tsx',
+        'app/brew/*.tsx',
+        'lib/household/names.ts',
+        'lib/storage.ts',
       ],
       // The ONLY config-level (path-based) exclusion: ts-rs generated types.
       // These are produced by the backend build (`cargo test export_bindings`)
       // and must never be edited or tested by hand. Everything else is covered
       // inline with `/* v8 ignore */` plus a `coverage:` reason (see
       // docs/coverage.md).
-      exclude: ['lib/generated/**'],
+      exclude: ['lib/generated/**', '**/*.test.tsx'],
     },
   },
 });

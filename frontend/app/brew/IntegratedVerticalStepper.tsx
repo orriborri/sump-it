@@ -2,7 +2,7 @@
 // From sump-it: Unique 3-step brewing workflow with integrated forms
 'use client';
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Box,
   Typography,
@@ -19,10 +19,12 @@ interface IntegratedVerticalStepperProps {
   steps: string[];
   /** Zero-based index of the step the user is currently on. */
   activeStep: number;
-  /** Returns the title/description shown for a given step index. */
-  getStepInstructions: (stepIndex: number) => { title: string; description: string };
+  /** Returns the one-line instruction shown for a given step index. */
+  getStepInstructions: (stepIndex: number) => string;
   /** Returns the form content for a given step index (only evaluated for the active step). */
   getStepContent: (stepIndex: number) => React.ReactNode;
+  /** What was chosen in a completed step, shown in place of its form. */
+  getStepSummary: (stepIndex: number) => string;
 }
 
 /** Props for {@link StepStatusChip}. */
@@ -130,10 +132,12 @@ interface StepBodyProps {
   isActive: boolean;
   /** Whether this step has already been completed. */
   isCompleted: boolean;
-  /** The title/description instructions for this step. */
-  instructions: { title: string; description: string };
+  /** The one-line instruction for this step. */
+  instructions: string;
   /** Returns the form content for a given step index (only evaluated for the active step). */
   getStepContent: (stepIndex: number) => React.ReactNode;
+  /** What was chosen in a completed step. */
+  getStepSummary: (stepIndex: number) => string;
 }
 
 /**
@@ -149,12 +153,16 @@ const StepBody: React.FC<StepBodyProps> = ({
   isCompleted,
   instructions,
   getStepContent,
+  getStepSummary,
 }) => (
-  <Box sx={{ flex: 1, pb: 4 }}>
+  <Box sx={{ flex: 1, minWidth: 0, pb: 4 }}>
     {/* Step Header */}
     <Box sx={{ mb: 2 }}>
       <Typography
         variant="h6"
+        component="h2"
+        tabIndex={-1}
+        data-active-step={isActive || undefined}
         fontWeight={isActive ? 600 : 500}
         color={
           isCompleted
@@ -176,36 +184,10 @@ const StepBody: React.FC<StepBodyProps> = ({
       <StepStatusChip isActive={isActive} isCompleted={isCompleted} />
     </Box>
 
-    {/* Step Instructions - Always visible for active step */}
     {isActive && (
-      <Paper
-        elevation={0}
-        sx={{
-          p: 3,
-          mb: 3,
-          bgcolor: '#FFFFFF',
-          border: 1,
-          borderColor: '#8B4513',
-          borderRadius: 2,
-        }}
-      >
-        <Typography
-          variant="subtitle1"
-          color="#2C1810"
-          fontWeight={600}
-          gutterBottom
-        >
-          {instructions.title}
-        </Typography>
-
-        <Typography
-          variant="body2"
-          color="#3C2415"
-          sx={{ lineHeight: 1.6, fontSize: '0.95rem' }}
-        >
-          {instructions.description}
-        </Typography>
-      </Paper>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        {instructions}
+      </Typography>
     )}
 
     {/* Step Form Content - Only for active step */}
@@ -213,8 +195,8 @@ const StepBody: React.FC<StepBodyProps> = ({
       <Paper
         elevation={0}
         sx={{
-          p: 3,
-          bgcolor: 'background.default',
+          p: { xs: 2, sm: 3 },
+          bgcolor: 'background.paper',
           border: 1,
           borderColor: 'divider',
           borderRadius: 2,
@@ -234,7 +216,7 @@ const StepBody: React.FC<StepBodyProps> = ({
           mt: 1,
         }}
       >
-        ✓ {instructions.title}
+        ✓ {getStepSummary(index)}
       </Typography>
     )}
   </Box>
@@ -250,10 +232,12 @@ interface StepItemProps {
   stepCount: number;
   /** Index of the currently active step. */
   activeStep: number;
-  /** Returns the title/description shown for a given step index. */
-  getStepInstructions: (stepIndex: number) => { title: string; description: string };
+  /** Returns the one-line instruction shown for a given step index. */
+  getStepInstructions: (stepIndex: number) => string;
   /** Returns the form content for a given step index (only evaluated for the active step). */
   getStepContent: (stepIndex: number) => React.ReactNode;
+  /** What was chosen in a completed step. */
+  getStepSummary: (stepIndex: number) => string;
 }
 
 /**
@@ -267,14 +251,15 @@ const StepItem: React.FC<StepItemProps> = ({
   activeStep,
   getStepInstructions,
   getStepContent,
+  getStepSummary,
 }) => {
   const isActive = index === activeStep;
   const isCompleted = index < activeStep;
   const instructions = getStepInstructions(index);
 
   return (
-    <Box>
-      <Stack direction="row" spacing={2} alignItems="flex-start">
+    <Box component="li" aria-current={isActive ? 'step' : undefined}>
+      <Stack direction="row" spacing={{ xs: 1, sm: 2 }} alignItems="flex-start">
         {/* Step Number/Icon */}
         <StepIndicator index={index} isActive={isActive} isCompleted={isCompleted} />
 
@@ -286,6 +271,7 @@ const StepItem: React.FC<StepItemProps> = ({
           isCompleted={isCompleted}
           instructions={instructions}
           getStepContent={getStepContent}
+          getStepSummary={getStepSummary}
         />
       </Stack>
 
@@ -316,9 +302,22 @@ export const IntegratedVerticalStepper: React.FC<IntegratedVerticalStepperProps>
   activeStep,
   getStepInstructions,
   getStepContent,
+  getStepSummary,
 }) => {
+  const list = useRef<HTMLOListElement>(null);
+  const shownStep = useRef(activeStep);
+
+  // The button that changed the step is gone or far below the new form, so
+  // keyboard and screen reader users continue from the new step's heading.
+  useEffect(() => {
+    if (shownStep.current !== activeStep) {
+      shownStep.current = activeStep;
+      list.current?.querySelector<HTMLElement>('[data-active-step]')?.focus();
+    }
+  }, [activeStep]);
+
   return (
-    <Stack spacing={0}>
+    <Stack component="ol" ref={list} spacing={0} sx={{ listStyle: 'none', p: 0, m: 0 }}>
       {steps.map((label, index) => (
         <StepItem
           key={label}
@@ -328,6 +327,7 @@ export const IntegratedVerticalStepper: React.FC<IntegratedVerticalStepperProps>
           activeStep={activeStep}
           getStepInstructions={getStepInstructions}
           getStepContent={getStepContent}
+          getStepSummary={getStepSummary}
         />
       ))}
     </Stack>

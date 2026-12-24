@@ -5,7 +5,7 @@
 // React component in `app/sessions/SessionHistory.tsx` is a thin shell over
 // these helpers and the typed client.
 
-import type { GrinderType } from '@/lib/api/types';
+import type { BrewingSession, GrinderType } from '@/lib/api/types';
 import { BREWING_METHODS as METHOD_OPTIONS } from '@/lib/brewing-methods';
 import type { SessionListParams } from '@/lib/trpc/client';
 
@@ -23,10 +23,39 @@ export const GRINDER_TYPE_OPTIONS: readonly { value: GrinderType; label: string 
   { value: 'Electric', label: 'Electric' },
 ] as const;
 
+/** When a brew was made, relative to today. */
+export type Period = 'all' | 'today' | 'week' | 'older';
+
+export const PERIOD_OPTIONS: readonly { value: Period; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'today', label: 'Today' },
+  { value: 'week', label: 'Last 7 days' },
+  { value: 'older', label: 'Older' },
+];
+
+/** The brew-time bounds of a period, using the device's own midnight. */
+export function periodBounds(period: Period, now: Date): Pick<SessionListParams, 'brewedFrom' | 'brewedBefore'> {
+  /** Midnight at the start of the day `daysAgo` days before `now`. */
+  const midnight = (daysAgo: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo).toISOString();
+  switch (period) {
+    case 'today':
+      return { brewedFrom: midnight(0) };
+    case 'week':
+      return { brewedFrom: midnight(6) };
+    case 'older':
+      return { brewedBefore: midnight(6) };
+    default:
+      return {};
+  }
+}
+
 /** The mutable filter/search form backing the history view. Empty string means
  *  "no constraint" for every field so a controlled input stays defined. */
 export interface SessionFilterForm {
   search: string;
+  beanId: string;
+  period: Period;
   beanOrigin: string;
   roastDateFrom: string;
   roastDateTo: string;
@@ -39,6 +68,8 @@ export interface SessionFilterForm {
 export function emptyFilterForm(): SessionFilterForm {
   return {
     search: '',
+    beanId: '',
+    period: 'all',
     beanOrigin: '',
     roastDateFrom: '',
     roastDateTo: '',
@@ -73,8 +104,9 @@ function ratingParam(value: string): number | undefined {
  *
  * Pure and total: safe to call on every keystroke.
  */
-export function buildListParams(form: SessionFilterForm, page: number): SessionListParams {
+export function buildListParams(form: SessionFilterForm, page: number, now = new Date()): SessionListParams {
   const params: SessionListParams = {
+    ...periodBounds(form.period, now),
     limit: PAGE_SIZE,
     offset: Math.max(0, page) * PAGE_SIZE,
   };
@@ -82,6 +114,9 @@ export function buildListParams(form: SessionFilterForm, page: number): SessionL
   const search = textParam(form.search);
   if (search !== undefined) {
     params.q = search;
+  }
+  if (form.beanId !== '') {
+    params.beanId = form.beanId;
   }
   const origin = textParam(form.beanOrigin);
   if (origin !== undefined) {
@@ -166,4 +201,63 @@ export function pageSummary(total: number, page: number, shown: number): string 
   const first = page * PAGE_SIZE + 1;
   const last = page * PAGE_SIZE + shown;
   return `Showing ${first}-${last} of ${total}`;
+}
+
+/** How many filters inside the collapsed panel are in use. */
+export function activeFilterCount(form: SessionFilterForm): number {
+  const { beanId: _beanId, period: _period, ...panel } = form;
+  return Object.values(panel).filter((value) => value !== '').length;
+}
+
+/** Whether anything at all narrows the list. */
+export function isFiltered(form: SessionFilterForm): boolean {
+  return activeFilterCount(form) > 0 || form.beanId !== '' || form.period !== 'all';
+}
+
+/** A brew's local date and time, e.g. `Tue 22 Dec, 07:10`. */
+export function formatBrewedAt(createdAt: string): string {
+  return new Date(createdAt).toLocaleString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+/** Rated brews needed before a chart says anything. */
+export const MIN_CHART_BREWS = 3;
+
+/** One rated brew on the grind chart. */
+export interface GrindPoint {
+  id: string;
+  grind: number;
+  rating: number;
+}
+
+/** The rated brews that can be compared: one grinder and one method at a time. */
+export interface GrindSeries {
+  label: string;
+  points: GrindPoint[];
+  best: GrindPoint;
+}
+
+/** Group rated brews by grinder and method, largest group first. */
+export function grindSeries(sessions: (BrewingSession & { grinderName: string })[]): GrindSeries[] {
+  const groups = new Map<string, GrindPoint[]>();
+  for (const session of sessions) {
+    if (session.rating !== null) {
+      const label = `${session.grinderName}, ${methodLabel(session.brewingMethod)}`;
+      const points = groups.get(label) ?? [];
+      points.push({ id: session.id, grind: session.grindSetting, rating: session.rating });
+      groups.set(label, points);
+    }
+  }
+  return [...groups]
+    .map(([label, points]) => ({
+      label,
+      points,
+      best: points.reduce((best, point) => (point.rating > best.rating ? point : best)),
+    }))
+    .sort((a, b) => b.points.length - a.points.length);
 }

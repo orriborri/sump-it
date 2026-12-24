@@ -15,13 +15,16 @@
 //! guaranteed to satisfy the rules for its method, and a [`crate::models::BrewingSession`]
 //! can be built from it with [`ValidatedBrewParams::into_session`].
 
+use serde::Serialize;
+use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::models::{BrewingMethod, BrewingSession, Grinder};
+use crate::models::{BrewResultRequest, BrewingMethod, BrewingSession, Grinder};
 use crate::validation::{validate_rating, ValidationErrorType};
 
 /// Inclusive range for a single floating-point brewing parameter.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+#[ts(export)]
 pub struct FloatRange {
     pub min: f32,
     pub max: f32,
@@ -38,7 +41,8 @@ impl FloatRange {
 }
 
 /// Inclusive range for a single integer brewing parameter.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+#[ts(export)]
 pub struct IntRange {
     pub min: i32,
     pub max: i32,
@@ -58,7 +62,9 @@ impl IntRange {
 ///
 /// All ranges are inclusive. `ratio` is water:coffee (e.g. Espresso ~1:2 means
 /// a ratio near `2.0`). This is the single source of truth for method rules.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct MethodRules {
     /// Water:coffee ratio band.
     pub ratio: FloatRange,
@@ -70,6 +76,40 @@ pub struct MethodRules {
     pub water_temp_celsius: IntRange,
     /// Accepted brew time in seconds.
     pub brew_time_seconds: IntRange,
+    /// Dose suggested when there is no earlier brew to start from.
+    pub default_coffee_grams: f32,
+    /// Water suggested with `default_coffee_grams`.
+    pub default_water_grams: f32,
+}
+
+/// One method's row of the recipe table, as served to clients.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MethodRecipe {
+    pub method: BrewingMethod,
+    #[serde(flatten)]
+    pub rules: MethodRules,
+}
+
+/// The whole recipe table, so clients never keep a copy of the limits.
+pub fn all_methods() -> Vec<MethodRecipe> {
+    [
+        BrewingMethod::V60,
+        BrewingMethod::Chemex,
+        BrewingMethod::FrenchPress,
+        BrewingMethod::AeroPress,
+        BrewingMethod::Espresso,
+        BrewingMethod::Moka,
+        BrewingMethod::ColdBrew,
+        BrewingMethod::Other,
+    ]
+    .into_iter()
+    .map(|method| MethodRecipe {
+        rules: rules_for(&method),
+        method,
+    })
+    .collect()
 }
 
 /// Returns the recipe rules for a brewing method.
@@ -85,6 +125,8 @@ pub fn rules_for(method: &BrewingMethod) -> MethodRules {
             water_grams: FloatRange::new(10.0, 75.0),
             water_temp_celsius: IntRange::new(88, 96),
             brew_time_seconds: IntRange::new(15, 60),
+            default_coffee_grams: 18.0,
+            default_water_grams: 36.0,
         },
         // Moka pot: strong 1:6–1:10, stovetop, near-boiling.
         BrewingMethod::Moka => MethodRules {
@@ -93,6 +135,8 @@ pub fn rules_for(method: &BrewingMethod) -> MethodRules {
             water_grams: FloatRange::new(60.0, 300.0),
             water_temp_celsius: IntRange::new(90, 100),
             brew_time_seconds: IntRange::new(60, 300),
+            default_coffee_grams: 15.0,
+            default_water_grams: 120.0,
         },
         // AeroPress: flexible 1:6–1:18 depending on style.
         BrewingMethod::AeroPress => MethodRules {
@@ -101,6 +145,8 @@ pub fn rules_for(method: &BrewingMethod) -> MethodRules {
             water_grams: FloatRange::new(60.0, 360.0),
             water_temp_celsius: IntRange::new(70, 100),
             brew_time_seconds: IntRange::new(30, 240),
+            default_coffee_grams: 15.0,
+            default_water_grams: 210.0,
         },
         // French press: 1:12–1:17 immersion.
         BrewingMethod::FrenchPress => MethodRules {
@@ -109,6 +155,8 @@ pub fn rules_for(method: &BrewingMethod) -> MethodRules {
             water_grams: FloatRange::new(180.0, 1020.0),
             water_temp_celsius: IntRange::new(88, 100),
             brew_time_seconds: IntRange::new(120, 480),
+            default_coffee_grams: 30.0,
+            default_water_grams: 450.0,
         },
         // Pour-over cones share the classic 1:14–1:18 band.
         BrewingMethod::V60 | BrewingMethod::Chemex => MethodRules {
@@ -117,6 +165,8 @@ pub fn rules_for(method: &BrewingMethod) -> MethodRules {
             water_grams: FloatRange::new(140.0, 1080.0),
             water_temp_celsius: IntRange::new(88, 100),
             brew_time_seconds: IntRange::new(120, 360),
+            default_coffee_grams: 20.0,
+            default_water_grams: 320.0,
         },
         // Cold brew: 1:4–1:12 concentrate, cold water, many hours.
         BrewingMethod::ColdBrew => MethodRules {
@@ -125,6 +175,8 @@ pub fn rules_for(method: &BrewingMethod) -> MethodRules {
             water_grams: FloatRange::new(120.0, 2400.0),
             water_temp_celsius: IntRange::new(15, 30),
             brew_time_seconds: IntRange::new(28_800, 86_400),
+            default_coffee_grams: 80.0,
+            default_water_grams: 640.0,
         },
         // Other: permissive catch-all so unusual methods remain loggable.
         BrewingMethod::Other => MethodRules {
@@ -133,6 +185,8 @@ pub fn rules_for(method: &BrewingMethod) -> MethodRules {
             water_grams: FloatRange::new(5.0, 3000.0),
             water_temp_celsius: IntRange::new(1, 100),
             brew_time_seconds: IntRange::new(1, 86_400),
+            default_coffee_grams: 20.0,
+            default_water_grams: 320.0,
         },
     }
 }
@@ -185,7 +239,11 @@ impl ValidatedBrewParams {
     ///
     /// Because a `ValidatedBrewParams` can only come from [`validate`], the
     /// resulting session is guaranteed to satisfy its method's recipe rules.
-    pub fn into_session(self, id: Uuid, created_at: chrono::DateTime<chrono::Utc>) -> BrewingSession {
+    pub fn into_session(
+        self,
+        id: Uuid,
+        created_at: chrono::DateTime<chrono::Utc>,
+    ) -> BrewingSession {
         let p = self.params;
         BrewingSession {
             id,
@@ -202,11 +260,56 @@ impl ValidatedBrewParams {
             feedback: None,
             suggestions: None,
             is_template: false,
+            in_progress: false,
+            brewed_by: None,
+            second_rating: None,
             coffee_ratio: Some(self.coffee_ratio),
             created_at,
             updated_at: created_at,
         }
     }
+}
+
+/// Checks the two measurements that may be recorded after the brew has started.
+fn check_temperature_and_time(
+    method: &BrewingMethod,
+    water_temp_celsius: Option<i32>,
+    brew_time_seconds: Option<i32>,
+) -> Result<(), ValidationErrorType> {
+    let rules = rules_for(method);
+    if let Some(temp) = water_temp_celsius {
+        if !rules.water_temp_celsius.contains(temp) {
+            return Err(ValidationErrorType::MethodWaterTemperatureInvalid {
+                method: method.to_string(),
+                temp,
+                min: rules.water_temp_celsius.min,
+                max: rules.water_temp_celsius.max,
+            });
+        }
+    }
+    if let Some(time) = brew_time_seconds {
+        if !rules.brew_time_seconds.contains(time) {
+            return Err(ValidationErrorType::MethodBrewTimeInvalid {
+                method: method.to_string(),
+                time,
+                min: rules.brew_time_seconds.min,
+                max: rules.brew_time_seconds.max,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Validates the result of a brew against the limits of the method it used.
+pub fn validate_result(
+    method: &BrewingMethod,
+    result: &BrewResultRequest,
+) -> Result<(), ValidationErrorType> {
+    check_temperature_and_time(method, result.water_temp_celsius, result.brew_time_seconds)?;
+    for rating in [result.rating, result.second_rating].into_iter().flatten() {
+        validate_rating(rating)?;
+    }
+    Ok(())
 }
 
 /// Validates `params` against the recipe rules for its method and the grinder's
@@ -267,29 +370,11 @@ pub fn validate(
         });
     }
 
-    // Optional water temperature.
-    if let Some(temp) = params.water_temp_celsius {
-        if !rules.water_temp_celsius.contains(temp) {
-            return Err(ValidationErrorType::MethodWaterTemperatureInvalid {
-                method: method_name,
-                temp,
-                min: rules.water_temp_celsius.min,
-                max: rules.water_temp_celsius.max,
-            });
-        }
-    }
-
-    // Optional brew time.
-    if let Some(time) = params.brew_time_seconds {
-        if !rules.brew_time_seconds.contains(time) {
-            return Err(ValidationErrorType::MethodBrewTimeInvalid {
-                method: method_name,
-                time,
-                min: rules.brew_time_seconds.min,
-                max: rules.brew_time_seconds.max,
-            });
-        }
-    }
+    check_temperature_and_time(
+        &params.brewing_method,
+        params.water_temp_celsius,
+        params.brew_time_seconds,
+    )?;
 
     // Rating rule stays global: 1.0–10.0 in 0.5 steps.
     if let Some(rating) = params.rating {
@@ -302,8 +387,27 @@ pub fn validate(
     })
 }
 
+// coverage: test code - assertion messages only run when a test fails.
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
+    /// Every suggested recipe must be one the same table accepts.
+    #[test]
+    fn default_recipes_satisfy_their_own_limits() {
+        for MethodRecipe { method, rules } in super::all_methods() {
+            let ratio = rules.default_water_grams / rules.default_coffee_grams;
+            assert!(
+                rules.coffee_grams.contains(rules.default_coffee_grams),
+                "{method}"
+            );
+            assert!(
+                rules.water_grams.contains(rules.default_water_grams),
+                "{method}"
+            );
+            assert!(rules.ratio.contains(ratio), "{method}: {ratio}");
+        }
+    }
+
     use super::*;
     use crate::models::GrinderType;
     use chrono::Utc;
@@ -318,6 +422,7 @@ mod tests {
             max_setting: max,
             scale_type: Some("step".to_string()),
             description: None,
+            is_active: true,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }
@@ -335,8 +440,12 @@ mod tests {
             coffee_grams: coffee,
             water_grams: water,
             // Midpoints of the method's optional ranges keep them in-band.
-            water_temp_celsius: Some((rules.water_temp_celsius.min + rules.water_temp_celsius.max) / 2),
-            brew_time_seconds: Some((rules.brew_time_seconds.min + rules.brew_time_seconds.max) / 2),
+            water_temp_celsius: Some(
+                (rules.water_temp_celsius.min + rules.water_temp_celsius.max) / 2,
+            ),
+            brew_time_seconds: Some(
+                (rules.brew_time_seconds.min + rules.brew_time_seconds.max) / 2,
+            ),
             rating: Some(8.0),
         }
     }
@@ -345,14 +454,14 @@ mod tests {
     // the ratio sits inside the method's band.
     fn in_band_amounts(method: &BrewingMethod) -> (f32, f32) {
         match method {
-            BrewingMethod::Espresso => (18.0, 36.0),   // 1:2
-            BrewingMethod::Moka => (20.0, 160.0),      // 1:8
-            BrewingMethod::AeroPress => (15.0, 180.0), // 1:12
+            BrewingMethod::Espresso => (18.0, 36.0),     // 1:2
+            BrewingMethod::Moka => (20.0, 160.0),        // 1:8
+            BrewingMethod::AeroPress => (15.0, 180.0),   // 1:12
             BrewingMethod::FrenchPress => (30.0, 450.0), // 1:15
-            BrewingMethod::V60 => (20.0, 320.0),       // 1:16
-            BrewingMethod::Chemex => (20.0, 320.0),    // 1:16
-            BrewingMethod::ColdBrew => (100.0, 800.0), // 1:8
-            BrewingMethod::Other => (20.0, 200.0),     // 1:10
+            BrewingMethod::V60 => (20.0, 320.0),         // 1:16
+            BrewingMethod::Chemex => (20.0, 320.0),      // 1:16
+            BrewingMethod::ColdBrew => (100.0, 800.0),   // 1:8
+            BrewingMethod::Other => (20.0, 200.0),       // 1:10
         }
     }
 
@@ -431,15 +540,33 @@ mod tests {
             // The in-band waters must also sit inside the water-amount range for
             // this assertion to isolate the ratio check; all chosen doses do.
             let low_ok = validate(valid_params(method.clone(), coffee, water_low_ok), &g);
-            assert!(low_ok.is_ok(), "{method:?}: ratio just above min should pass");
+            assert!(
+                low_ok.is_ok(),
+                "{method:?}: ratio just above min should pass"
+            );
             let high_ok = validate(valid_params(method.clone(), coffee, water_high_ok), &g);
-            assert!(high_ok.is_ok(), "{method:?}: ratio just below max should pass");
+            assert!(
+                high_ok.is_ok(),
+                "{method:?}: ratio just below max should pass"
+            );
 
             let below = validate(valid_params(method.clone(), coffee, water_low_bad), &g);
-            assert!(matches!(below, Err(ValidationErrorType::MethodCoffeeRatioInvalid { .. })), "{method:?}: ratio below min should fail with ratio error, got {below:?}");
+            assert!(
+                matches!(
+                    below,
+                    Err(ValidationErrorType::MethodCoffeeRatioInvalid { .. })
+                ),
+                "{method:?}: ratio below min should fail with ratio error, got {below:?}"
+            );
 
             let above = validate(valid_params(method.clone(), coffee, water_high_bad), &g);
-            assert!(matches!(above, Err(ValidationErrorType::MethodCoffeeRatioInvalid { .. })), "{method:?}: ratio above max should fail with ratio error, got {above:?}");
+            assert!(
+                matches!(
+                    above,
+                    Err(ValidationErrorType::MethodCoffeeRatioInvalid { .. })
+                ),
+                "{method:?}: ratio above max should fail with ratio error, got {above:?}"
+            );
         }
     }
 
@@ -465,22 +592,48 @@ mod tests {
             // Exactly at the min and max doses (inclusive) should pass.
             let min_coffee = rules.coffee_grams.min;
             let max_coffee = rules.coffee_grams.max;
-            let min_ok = validate(valid_params(method.clone(), min_coffee, min_coffee * mid_ratio), &g);
+            let min_ok = validate(
+                valid_params(method.clone(), min_coffee, min_coffee * mid_ratio),
+                &g,
+            );
             assert!(min_ok.is_ok(), "{method:?}: min coffee dose should pass");
-            let max_ok = validate(valid_params(method.clone(), max_coffee, max_coffee * mid_ratio), &g);
+            let max_ok = validate(
+                valid_params(method.clone(), max_coffee, max_coffee * mid_ratio),
+                &g,
+            );
             assert!(max_ok.is_ok(), "{method:?}: max coffee dose should pass");
 
             // Just below min and just above max should fail with the coffee-amount error.
             let under = validate(
-                valid_params(method.clone(), min_coffee - 0.1, (min_coffee - 0.1) * mid_ratio),
+                valid_params(
+                    method.clone(),
+                    min_coffee - 0.1,
+                    (min_coffee - 0.1) * mid_ratio,
+                ),
                 &g,
             );
-            assert!(matches!(under, Err(ValidationErrorType::MethodCoffeeAmountInvalid { .. })), "{method:?}: coffee below min should fail, got {under:?}");
+            assert!(
+                matches!(
+                    under,
+                    Err(ValidationErrorType::MethodCoffeeAmountInvalid { .. })
+                ),
+                "{method:?}: coffee below min should fail, got {under:?}"
+            );
             let over = validate(
-                valid_params(method.clone(), max_coffee + 0.1, (max_coffee + 0.1) * mid_ratio),
+                valid_params(
+                    method.clone(),
+                    max_coffee + 0.1,
+                    (max_coffee + 0.1) * mid_ratio,
+                ),
                 &g,
             );
-            assert!(matches!(over, Err(ValidationErrorType::MethodCoffeeAmountInvalid { .. })), "{method:?}: coffee above max should fail, got {over:?}");
+            assert!(
+                matches!(
+                    over,
+                    Err(ValidationErrorType::MethodCoffeeAmountInvalid { .. })
+                ),
+                "{method:?}: coffee above max should fail, got {over:?}"
+            );
         }
     }
 
@@ -530,12 +683,20 @@ mod tests {
                 water_temp_celsius: Some(rules.water_temp_celsius.min),
                 ..valid_params(method.clone(), coffee, water)
             };
-            assert!(validate(at_min, &g).is_ok(), "{:?}: min temp should pass", method);
+            assert!(
+                validate(at_min, &g).is_ok(),
+                "{:?}: min temp should pass",
+                method
+            );
             let at_max = BrewParams {
                 water_temp_celsius: Some(rules.water_temp_celsius.max),
                 ..valid_params(method.clone(), coffee, water)
             };
-            assert!(validate(at_max, &g).is_ok(), "{:?}: max temp should pass", method);
+            assert!(
+                validate(at_max, &g).is_ok(),
+                "{:?}: max temp should pass",
+                method
+            );
 
             // Just outside fails with the temperature error.
             let too_cold = BrewParams {
@@ -560,7 +721,11 @@ mod tests {
                 water_temp_celsius: None,
                 ..valid_params(method.clone(), coffee, water)
             };
-            assert!(validate(no_temp, &g).is_ok(), "{:?}: absent temp should pass", method);
+            assert!(
+                validate(no_temp, &g).is_ok(),
+                "{:?}: absent temp should pass",
+                method
+            );
         }
     }
 
@@ -575,12 +740,20 @@ mod tests {
                 brew_time_seconds: Some(rules.brew_time_seconds.min),
                 ..valid_params(method.clone(), coffee, water)
             };
-            assert!(validate(at_min, &g).is_ok(), "{:?}: min time should pass", method);
+            assert!(
+                validate(at_min, &g).is_ok(),
+                "{:?}: min time should pass",
+                method
+            );
             let at_max = BrewParams {
                 brew_time_seconds: Some(rules.brew_time_seconds.max),
                 ..valid_params(method.clone(), coffee, water)
             };
-            assert!(validate(at_max, &g).is_ok(), "{:?}: max time should pass", method);
+            assert!(
+                validate(at_max, &g).is_ok(),
+                "{:?}: max time should pass",
+                method
+            );
 
             let too_short = BrewParams {
                 brew_time_seconds: Some(rules.brew_time_seconds.min - 1),
@@ -603,7 +776,11 @@ mod tests {
                 brew_time_seconds: None,
                 ..valid_params(method.clone(), coffee, water)
             };
-            assert!(validate(no_time, &g).is_ok(), "{:?}: absent time should pass", method);
+            assert!(
+                validate(no_time, &g).is_ok(),
+                "{:?}: absent time should pass",
+                method
+            );
         }
     }
 
@@ -618,12 +795,19 @@ mod tests {
                 grind_setting: setting,
                 ..valid_params(BrewingMethod::V60, coffee, water)
             };
-            assert!(validate(params, &g).is_ok(), "setting {} should pass", setting);
+            assert!(
+                validate(params, &g).is_ok(),
+                "setting {} should pass",
+                setting
+            );
         }
 
         // Below min and above max fail with the grinder error naming the range.
         let below = validate(
-            BrewParams { grind_setting: 4, ..valid_params(BrewingMethod::V60, coffee, water) },
+            BrewParams {
+                grind_setting: 4,
+                ..valid_params(BrewingMethod::V60, coffee, water)
+            },
             &g,
         );
         // Error is the grind-setting variant and its message names the field,
@@ -642,7 +826,10 @@ mod tests {
             "Grind setting 4 outside range 5-30 for Comandante C40"
         );
         let above = validate(
-            BrewParams { grind_setting: 31, ..valid_params(BrewingMethod::V60, coffee, water) },
+            BrewParams {
+                grind_setting: 31,
+                ..valid_params(BrewingMethod::V60, coffee, water)
+            },
             &g,
         );
         assert!(matches!(
@@ -657,15 +844,24 @@ mod tests {
         let (coffee, water) = in_band_amounts(&BrewingMethod::V60);
 
         // Absent rating is fine.
-        let none = BrewParams { rating: None, ..valid_params(BrewingMethod::V60, coffee, water) };
+        let none = BrewParams {
+            rating: None,
+            ..valid_params(BrewingMethod::V60, coffee, water)
+        };
         assert!(validate(none, &g).is_ok());
 
         // Valid rating passes.
-        let ok = BrewParams { rating: Some(7.5), ..valid_params(BrewingMethod::V60, coffee, water) };
+        let ok = BrewParams {
+            rating: Some(7.5),
+            ..valid_params(BrewingMethod::V60, coffee, water)
+        };
         assert!(validate(ok, &g).is_ok());
 
         // Out-of-step rating is rejected by the global rating rule.
-        let bad = BrewParams { rating: Some(7.3), ..valid_params(BrewingMethod::V60, coffee, water) };
+        let bad = BrewParams {
+            rating: Some(7.3),
+            ..valid_params(BrewingMethod::V60, coffee, water)
+        };
         assert!(matches!(
             validate(bad, &g),
             Err(ValidationErrorType::InvalidQualityRating { .. })
@@ -714,7 +910,10 @@ mod tests {
             // Highest achievable ratio: max water over min coffee.
             let max_ratio = r.water_grams.max / r.coffee_grams.min;
             // The achievable ratio window must overlap the method's ratio band.
-            assert!(min_ratio <= r.ratio.max && max_ratio >= r.ratio.min, "{method:?}: amount ranges cannot reach the ratio band");
+            assert!(
+                min_ratio <= r.ratio.max && max_ratio >= r.ratio.min,
+                "{method:?}: amount ranges cannot reach the ratio band"
+            );
             // Ranges must be well-formed.
             assert!(r.ratio.min <= r.ratio.max);
             assert!(r.coffee_grams.min <= r.coffee_grams.max);

@@ -16,11 +16,12 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::models::{
-    apply_notes_to_session, BrewingSession, CreateBrewingSessionRequest, Grinder, SessionFilter,
+    apply_notes_to_session, BrewResultRequest, BrewingSession, CreateBrewingSessionRequest,
+    Grinder, SessionFilter, SessionListItem,
 };
 use crate::recipe;
-use crate::session_query::{self, QueryBind};
-use crate::validation::ValidationErrorType;
+use crate::session_query::{self, QueryBind, SESSION_COLUMNS};
+use crate::validation::{validate_rating, ValidationErrorType};
 
 /// Why a save failed. The API layer maps each case to an HTTP status and an
 /// `ErrorResponse`, so the variants carry everything the client needs.
@@ -56,56 +57,62 @@ impl<'a> SessionService<'a> {
     /// Logs a brew ATOMICALLY: the session insert and the bean-inventory
     /// decrement happen inside ONE transaction.
     ///
+    /// LOCKING POLICY (ticket #168): lock order is bean then grinder. The
+    /// grinder is locked `FOR UPDATE` INSIDE the transaction (after the bean)
+    /// to close the TOCTOU window where a concurrent grinder-range update could
+    /// invalidate a setting that was validated against a stale pre-transaction
+    /// read. All validation uses the row that is current and locked at commit
+    /// time.
+    ///
     /// Steps, in order:
-    /// 1. Load the selected grinder (needed for the grind-setting range).
-    /// 2. Route the request through `recipe::validate` (ticket #144) so the
-    ///    per-method rules and the grinder range are the single source of
-    ///    truth; build the persistable session and attach the free-text notes.
-    /// 3. `BEGIN` a transaction.
-    /// 4. `SELECT ... FOR UPDATE` the bean row to lock it for the duration.
-    /// 5. If the bean tracks quantity (`remaining_grams IS NOT NULL`) and has
-    ///    less than the required dose, roll back and fail with the available
-    ///    and required grams. Untracked beans (`NULL`) never block.
-    /// 6. Insert the session.
-    /// 7. Decrement `remaining_grams` by the coffee dose (only when tracked);
-    ///    no `GREATEST(0, ...)` clamp, because step 5 already guaranteed
+    /// 1. `BEGIN` a transaction (FIRST, before any reads).
+    /// 2. `SELECT ... FOR UPDATE` the bean row to lock it (first lock in the
+    ///    consistent lock order: bean, then grinder).
+    /// 3. If the bean does not exist (or is inactive), roll back and return
+    ///    `BeanNotFound`.
+    /// 4. `SELECT ... FOR UPDATE` the grinder row INSIDE the same transaction
+    ///    (second lock). Only active grinders (`is_active = true`) can back new
+    ///    brews; a retired grinder returns `GrinderNotFound`.
+    /// 5. Route the request through `recipe::validate` using the LOCKED grinder
+    ///    row, so validation sees the range that is current at commit time.
+    /// 6. Build the persistable session and attach the free-text notes.
+    /// 7. If the bean tracks quantity (`remaining_grams IS NOT NULL`) and has
+    ///    less than the required dose, roll back and fail with the available and
+    ///    required grams. Untracked beans (`NULL`) never block.
+    /// 8. Insert the session.
+    /// 9. Decrement `remaining_grams` by the coffee dose (only when tracked);
+    ///    no `GREATEST(0, ...)` clamp, because step 7 already guaranteed
     ///    sufficiency.
-    /// 8. `COMMIT`. Any failure after `BEGIN` rolls the whole thing back.
+    /// 10. `COMMIT`. Any failure after `BEGIN` rolls the whole thing back.
     pub async fn log_brew(
         &self,
         request: CreateBrewingSessionRequest,
     ) -> std::result::Result<BrewingSession, SaveError> {
-        // (1) Load the grinder so the recipe can check the grind setting
-        // against this grinder's physical range.
-        let grinder = self
-            .get_grinder(request.grinder_id)
-            .await
-            .map_err(SaveError::Database)?
-            .ok_or(SaveError::GrinderNotFound)?;
+        if let Some(rating) = request.second_rating {
+            validate_rating(rating).map_err(SaveError::Recipe)?;
+        }
 
-        // (2) Validate through the recipe module (per-method + grinder range),
-        // then build the session and attach notes/feedback/suggestions.
-        let validated =
-            recipe::validate(request.to_brew_params(), &grinder).map_err(SaveError::Recipe)?;
-        let coffee_required = validated.params().coffee_grams;
-        let session = validated.into_session(Uuid::new_v4(), chrono::Utc::now());
-        let session = apply_notes_to_session(session, &request);
+        // Capture ids before the mutable borrow on tx.
+        let bean_id = request.bean_id;
+        let grinder_id = request.grinder_id;
 
-        // (3) Begin the transaction that ties the insert and decrement together.
+        // (1) Begin the transaction FIRST so every read and lock below is
+        // covered by the same atomic scope.
         let mut tx = begin_tx(self.pool).await?;
 
-        // (4) Lock the bean row for the life of the transaction. A missing row
+        // (2) Lock the bean row for the life of the transaction. A missing row
         // means the bean does not exist (or is inactive); roll back.
         let remaining: Option<Option<f32>> = sqlx::query_scalar(
             r#"SELECT remaining_grams FROM coffee_beans
                WHERE id = $1 AND is_active = true
                FOR UPDATE"#,
         )
-        .bind(session.bean_id)
+        .bind(bean_id)
         .fetch_optional(&mut *tx)
         .await
         .map_err(|e| db_error(e, "Failed to lock bean row"))?;
 
+        // (3) Bean existence check.
         let remaining = match remaining {
             Some(value) => value,
             None => {
@@ -116,7 +123,43 @@ impl<'a> SessionService<'a> {
             }
         };
 
-        // (5) Sufficiency check. Untracked beans (NULL) never block; tracked
+        // (4) Lock the grinder row INSIDE the same transaction. Using the same
+        // column list as `get_grinder` to satisfy `Grinder`'s `FromRow` mapping.
+        // The `is_active = true` filter ensures retired grinders (issue #165)
+        // cannot back new brews.
+        let grinder = sqlx::query_as::<_, Grinder>(
+            r#"SELECT
+                   id, brand, model, grinder_type,
+                   min_setting, max_setting, scale_type, description,
+                   is_active, created_at, updated_at
+               FROM grinders
+               WHERE id = $1 AND is_active = true
+               FOR UPDATE"#,
+        )
+        .bind(grinder_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| db_error(e, "Failed to lock grinder row"))?;
+
+        let grinder = match grinder {
+            Some(g) => g,
+            None => {
+                let _ = tx.rollback().await;
+                return Err(SaveError::GrinderNotFound);
+            }
+        };
+
+        // (5) Validate through the recipe module (per-method + grinder range)
+        // using the LOCKED grinder row, then build the session and attach notes.
+        let validated =
+            recipe::validate(request.to_brew_params(), &grinder).map_err(SaveError::Recipe)?;
+        let coffee_required = validated.params().coffee_grams;
+
+        // (6) Build the session and attach free-text notes/feedback/suggestions.
+        let session = validated.into_session(Uuid::new_v4(), chrono::Utc::now());
+        let session = apply_notes_to_session(session, &request);
+
+        // (7) Sufficiency check. Untracked beans (NULL) never block; tracked
         // beans must have at least the required dose or the WHOLE save fails.
         if let Some(available) = remaining {
             if available < coffee_required {
@@ -128,45 +171,43 @@ impl<'a> SessionService<'a> {
             }
         }
 
-        // (6) Insert the session inside the transaction. `coffee_ratio` is a
+        // (8) Insert the session inside the transaction. `coffee_ratio` is a
         // GENERATED column, so it is not written here.
-        let inserted = sqlx::query_as::<_, BrewingSession>(
-            r#"
-            INSERT INTO brewing_sessions (
+        let insert = format!(
+            "INSERT INTO brewing_sessions (
                 id, bean_id, grinder_id, brewing_method, grind_setting,
                 water_temp_celsius, brew_time_seconds, coffee_grams, water_grams,
                 rating, tasting_notes, feedback, suggestions, is_template,
-                created_at, updated_at
+                in_progress, brewed_by, second_rating, created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-            RETURNING
-                id, bean_id, grinder_id, brewing_method, grind_setting,
-                water_temp_celsius, brew_time_seconds, coffee_grams, water_grams,
-                rating, tasting_notes, feedback, suggestions, is_template,
-                coffee_ratio, created_at, updated_at
-            "#,
-        )
-        .bind(session.id)
-        .bind(session.bean_id)
-        .bind(session.grinder_id)
-        .bind(&session.brewing_method)
-        .bind(session.grind_setting)
-        .bind(session.water_temp_celsius)
-        .bind(session.brew_time_seconds)
-        .bind(session.coffee_grams)
-        .bind(session.water_grams)
-        .bind(session.rating)
-        .bind(&session.tasting_notes)
-        .bind(&session.feedback)
-        .bind(&session.suggestions)
-        .bind(session.is_template)
-        .bind(session.created_at)
-        .bind(session.updated_at)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| db_error(e, "Failed to insert session"))?;
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+            RETURNING {SESSION_COLUMNS}"
+        );
+        let inserted = sqlx::query_as::<_, BrewingSession>(&insert)
+            .bind(session.id)
+            .bind(session.bean_id)
+            .bind(session.grinder_id)
+            .bind(&session.brewing_method)
+            .bind(session.grind_setting)
+            .bind(session.water_temp_celsius)
+            .bind(session.brew_time_seconds)
+            .bind(session.coffee_grams)
+            .bind(session.water_grams)
+            .bind(session.rating)
+            .bind(&session.tasting_notes)
+            .bind(&session.feedback)
+            .bind(&session.suggestions)
+            .bind(session.is_template)
+            .bind(session.in_progress)
+            .bind(&session.brewed_by)
+            .bind(session.second_rating)
+            .bind(session.created_at)
+            .bind(session.updated_at)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| db_error(e, "Failed to insert session"))?;
 
-        // (7) Decrement the tracked inventory. No GREATEST clamp: step (5)
+        // (9) Decrement the tracked inventory. No GREATEST clamp: step (7)
         // proved there is enough, so an exact subtraction is correct and a
         // negative result would indicate a logic error rather than be hidden.
         if remaining.is_some() {
@@ -184,7 +225,7 @@ impl<'a> SessionService<'a> {
             .map_err(|e| db_error(e, "Failed to decrement bean quantity"))?;
         }
 
-        // (8) Commit: the session and the decrement land together or not at all.
+        // (10) Commit: the session and the decrement land together or not at all.
         tx.commit()
             .await
             .map_err(|e| db_error(e, "Failed to commit transaction"))?;
@@ -194,23 +235,87 @@ impl<'a> SessionService<'a> {
 
     /// Loads a single brewing session by id.
     pub async fn get_session(&self, id: Uuid) -> Result<Option<BrewingSession>> {
-        let session = sqlx::query_as::<_, BrewingSession>(
-            r#"
-            SELECT
-                id, bean_id, grinder_id, brewing_method, grind_setting,
-                water_temp_celsius, brew_time_seconds, coffee_grams, water_grams,
-                rating, tasting_notes, feedback, suggestions, is_template,
-                coffee_ratio, created_at, updated_at
-            FROM brewing_sessions
-            WHERE id = $1
-            "#,
-        )
-        .bind(id)
-        .fetch_optional(self.pool)
-        .await
-        .context("Failed to fetch session")?;
+        let select = format!("SELECT {SESSION_COLUMNS} FROM brewing_sessions WHERE id = $1");
+        let session = sqlx::query_as::<_, BrewingSession>(&select)
+            .bind(id)
+            .fetch_optional(self.pool)
+            .await
+            .context("Failed to fetch session")?;
 
         Ok(session)
+    }
+
+    /// Records the result of a brew and closes it if it was in progress.
+    ///
+    /// The recipe and the bean inventory were settled when the brew was logged,
+    /// so this never touches either.
+    pub async fn record_result(
+        &self,
+        id: Uuid,
+        result: BrewResultRequest,
+    ) -> std::result::Result<BrewingSession, SaveError> {
+        let session = self
+            .get_session(id)
+            .await
+            .map_err(SaveError::Database)?
+            .ok_or(SaveError::SessionNotFound)?;
+        recipe::validate_result(&session.brewing_method, &result).map_err(SaveError::Recipe)?;
+
+        let update = format!(
+            "UPDATE brewing_sessions
+             SET water_temp_celsius = $2, brew_time_seconds = $3, rating = $4,
+                 second_rating = $5, tasting_notes = $6, feedback = $7,
+                 suggestions = $8, in_progress = false, updated_at = $9
+             WHERE id = $1
+             RETURNING {SESSION_COLUMNS}"
+        );
+        sqlx::query_as::<_, BrewingSession>(&update)
+            .bind(id)
+            .bind(result.water_temp_celsius)
+            .bind(result.brew_time_seconds)
+            .bind(result.rating)
+            .bind(result.second_rating)
+            .bind(result.tasting_notes)
+            .bind(result.feedback)
+            .bind(result.suggestions)
+            .bind(chrono::Utc::now())
+            .fetch_optional(self.pool)
+            .await
+            .map_err(|e| db_error(e, "Failed to record brew result"))?
+            .ok_or(SaveError::SessionNotFound)
+    }
+
+    /// Deletes a brew and returns its coffee to the bean, atomically.
+    ///
+    /// Used to undo a save and to discard a brew in progress. Deleting the row
+    /// first makes a repeated call find nothing, so the grams are returned once.
+    pub async fn delete(&self, id: Uuid) -> std::result::Result<(), SaveError> {
+        let mut tx = begin_tx(self.pool).await?;
+        let (bean_id, coffee_grams): (Uuid, f32) = sqlx::query_as(
+            "DELETE FROM brewing_sessions WHERE id = $1 RETURNING bean_id, coffee_grams",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| db_error(e, "Failed to delete session"))?
+        .ok_or(SaveError::SessionNotFound)?;
+
+        // Untracked beans hold NULL, and NULL plus the dose stays NULL.
+        sqlx::query(
+            "UPDATE coffee_beans
+             SET remaining_grams = remaining_grams + $2, updated_at = $3
+             WHERE id = $1",
+        )
+        .bind(bean_id)
+        .bind(coffee_grams)
+        .bind(chrono::Utc::now())
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db_error(e, "Failed to return coffee to the bean"))?;
+
+        tx.commit()
+            .await
+            .map_err(|e| db_error(e, "Failed to commit transaction"))
     }
 
     /// Duplicates an existing session (ticket #146).
@@ -224,10 +329,7 @@ impl<'a> SessionService<'a> {
     /// and the transactional inventory decrement, and can fail with
     /// [`SaveError::InsufficientQuantity`] exactly like a new brew. The
     /// original row is never copy-inserted directly.
-    pub async fn duplicate(
-        &self,
-        id: Uuid,
-    ) -> std::result::Result<BrewingSession, SaveError> {
+    pub async fn duplicate(&self, id: Uuid) -> std::result::Result<BrewingSession, SaveError> {
         let original = self
             .get_session(id)
             .await
@@ -250,7 +352,7 @@ impl<'a> SessionService<'a> {
         &self,
         filter: &SessionFilter,
         search: Option<&str>,
-    ) -> Result<(Vec<BrewingSession>, i64)> {
+    ) -> Result<(Vec<SessionListItem>, i64)> {
         // The COUNT(*) is read through `query_as` into a one-column tuple so it
         // shares the single `bind_all` binder with the list query below (rather
         // than a second, near-identical `query_scalar` binder whose extra bind
@@ -265,7 +367,7 @@ impl<'a> SessionService<'a> {
             .context("Failed to count filtered sessions")?;
 
         let list_query = session_query::list_sessions_sql(filter, search);
-        let list_builder = sqlx::query_as::<_, BrewingSession>(&list_query.sql);
+        let list_builder = sqlx::query_as::<_, SessionListItem>(&list_query.sql);
         let list_builder = bind_all(list_builder, &list_query.binds);
         let sessions = list_builder
             .fetch_all(self.pool)
@@ -273,26 +375,6 @@ impl<'a> SessionService<'a> {
             .context("Failed to fetch filtered sessions")?;
 
         Ok((sessions, total))
-    }
-
-    /// Loads a grinder by id (needed to validate the grind setting).
-    async fn get_grinder(&self, id: Uuid) -> Result<Option<Grinder>> {
-        let grinder = sqlx::query_as::<_, Grinder>(
-            r#"
-            SELECT
-                id, brand, model, grinder_type,
-                min_setting, max_setting, scale_type, description,
-                created_at, updated_at
-            FROM grinders
-            WHERE id = $1
-            "#,
-        )
-        .bind(id)
-        .fetch_optional(self.pool)
-        .await
-        .context("Failed to fetch grinder")?;
-
-        Ok(grinder)
     }
 }
 
@@ -310,7 +392,9 @@ fn db_error(e: sqlx::Error, context: &'static str) -> SaveError {
 // by construction once we hold a live pool. Excluded per docs/coverage.md
 // (defensive, genuinely-unreachable branch). The happy path returns the tx.
 #[cfg_attr(coverage_nightly, coverage(off))]
-async fn begin_tx(pool: &PgPool) -> std::result::Result<sqlx::Transaction<'_, sqlx::Postgres>, SaveError> {
+async fn begin_tx(
+    pool: &PgPool,
+) -> std::result::Result<sqlx::Transaction<'_, sqlx::Postgres>, SaveError> {
     pool.begin()
         .await
         .map_err(|e| db_error(e, "Failed to begin transaction"))
@@ -334,6 +418,9 @@ fn bind_all<'q, O>(
             QueryBind::Method(value) => query.bind(value),
             QueryBind::Float(value) => query.bind(value),
             QueryBind::Pattern(value) => query.bind(value),
+            QueryBind::Id(value) => query.bind(value),
+            QueryBind::Instant(value) => query.bind(value),
+            QueryBind::Flag(value) => query.bind(value),
             QueryBind::Int(value) => query.bind(value),
         };
     }

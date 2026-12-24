@@ -16,6 +16,7 @@ function makeGrinder(overrides: Partial<Grinder> = {}): Grinder {
     maxSetting: 40,
     scaleType: 'step',
     description: 'Hand grinder',
+    isActive: true,
     createdAt: '2024-01-01T00:00:00Z',
     updatedAt: '2024-01-01T00:00:00Z',
     ...overrides,
@@ -231,10 +232,27 @@ describe('GrinderManager', () => {
     render(<GrinderManager client={client} />);
     await screen.findByText('Comandante C40');
 
+    // Removing asks first, and says what happens to past brews.
     await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(screen.getByText(/past brews stay in History/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Remove grinder' }));
 
     await waitFor(() => expect(client.delete).toHaveBeenCalledWith('g1'));
     expect(await screen.findByText(/No grinders yet/i)).toBeInTheDocument();
+  });
+
+  it.each(['Keep it', 'Escape'])('keeps the grinder on %s', async (way) => {
+    const client = makeClient({ list: vi.fn(async () => ({ data: { items: [makeGrinder()] } })) });
+    render(<GrinderManager client={client} />);
+    await screen.findByText('Comandante C40');
+    await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    if (way === 'Escape') {
+      await userEvent.keyboard('{Escape}');
+    } else {
+      await userEvent.click(screen.getByRole('button', { name: way }));
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(client.delete).not.toHaveBeenCalled();
   });
 
   it('surfaces an API error returned on delete', async () => {
@@ -246,6 +264,7 @@ describe('GrinderManager', () => {
     await screen.findByText('Comandante C40');
 
     await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove grinder' }));
 
     expect(await screen.findByText('delete failed')).toBeInTheDocument();
   });

@@ -274,10 +274,13 @@ async fn active_list_excludes_soft_deleted_and_empty_bags() {
         .await
         .expect("active list")
         .into_iter()
-        .map(|b| b.id)
+        .map(|b| b.bean.id)
         .collect();
 
-    assert!(ids.contains(&active.id), "active, in-stock bean must appear");
+    assert!(
+        ids.contains(&active.id),
+        "active, in-stock bean must appear"
+    );
     assert!(
         ids.contains(&untracked.id),
         "untracked (NULL grams) bean must appear"

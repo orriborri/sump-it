@@ -3,15 +3,15 @@
 //! From rustyCoffy: Business logic methods and inventory management
 //! From sump-it: UI-friendly field names and structures
 
-use chrono::{DateTime, Utc, NaiveDate};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use validator::Validate;
-use uuid::Uuid;
 use ts_rs::TS;
+use uuid::Uuid;
+use validator::Validate;
 
 use crate::validation::{
-    validate_bean_name, validate_bean_origin, validate_remaining_grams,
-    validate_grinder_brand, validate_grinder_setting_range, ValidationErrorType,
+    validate_bean_name, validate_bean_origin, validate_grinder_brand,
+    validate_grinder_setting_range, validate_remaining_grams, ValidationErrorType,
 };
 
 /// Coffee bean with inventory tracking (from rustyCoffy + BeanIt)
@@ -20,20 +20,20 @@ use crate::validation::{
 #[ts(export)]
 pub struct CoffeeBean {
     pub id: Uuid,
-    
+
     #[validate(length(min = 1, max = 100))]
     pub name: String,
-    
+
     #[validate(length(min = 1, max = 100))]
     pub origin: String,
-    
+
     pub roast_date: NaiveDate,
     pub purchase_date: NaiveDate,
     pub remaining_grams: Option<f32>,
     pub variety: Option<String>,
     pub processing_method: Option<String>,
     pub is_active: bool,
-    
+
     // Timestamps
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -96,10 +96,10 @@ pub fn validate_bean_fields(
 pub struct CreateCoffeeBeanRequest {
     #[validate(length(min = 1, max = 100))]
     pub name: String,
-    
+
     #[validate(length(min = 1, max = 100))]
     pub origin: String,
-    
+
     pub roast_date: NaiveDate,
     pub purchase_date: NaiveDate,
     pub remaining_grams: Option<f32>,
@@ -128,19 +128,20 @@ impl CreateCoffeeBeanRequest {
 #[ts(export)]
 pub struct Grinder {
     pub id: Uuid,
-    
+
     #[validate(length(min = 1, max = 100))]
     pub brand: String,
-    
+
     #[validate(length(min = 1, max = 100))]
     pub model: String,
-    
+
     pub grinder_type: GrinderType,
     pub min_setting: i32,
     pub max_setting: i32,
     pub scale_type: Option<String>, // "step" or "sliding" (from BeanIt)
     pub description: Option<String>,
-    
+    pub is_active: bool,
+
     // Timestamps
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -151,12 +152,12 @@ impl Grinder {
     pub fn full_name(&self) -> String {
         format!("{} {}", self.brand, self.model)
     }
-    
+
     /// Validates if a grind setting is within this grinder's range (from rustyCoffy)
     pub fn is_valid_setting(&self, setting: i32) -> bool {
         setting >= self.min_setting && setting <= self.max_setting
     }
-    
+
     /// Comprehensive validation
     pub fn validate_comprehensive(&self) -> Result<(), ValidationErrorType> {
         validate_grinder_brand(&self.brand)?;
@@ -172,10 +173,10 @@ impl Grinder {
 pub struct CreateGrinderRequest {
     #[validate(length(min = 1, max = 100))]
     pub brand: String,
-    
+
     #[validate(length(min = 1, max = 100))]
     pub model: String,
-    
+
     pub grinder_type: GrinderType,
     pub min_setting: i32,
     pub max_setting: i32,
@@ -219,9 +220,10 @@ impl GrinderType {
             "Blade" => Ok(GrinderType::Blade),
             "Manual" => Ok(GrinderType::Manual),
             "Electric" => Ok(GrinderType::Electric),
-            _ => Err(ValidationErrorType::Validation(
-                format!("Invalid grinder type: {}", s)
-            )),
+            _ => Err(ValidationErrorType::Validation(format!(
+                "Invalid grinder type: {}",
+                s
+            ))),
         }
     }
 }
@@ -271,9 +273,10 @@ impl BrewingMethod {
             "Moka" => Ok(BrewingMethod::Moka),
             "ColdBrew" => Ok(BrewingMethod::ColdBrew),
             "Other" => Ok(BrewingMethod::Other),
-            _ => Err(ValidationErrorType::Validation(
-                format!("Invalid brewing method: {}", s)
-            )),
+            _ => Err(ValidationErrorType::Validation(format!(
+                "Invalid brewing method: {}",
+                s
+            ))),
         }
     }
 }
@@ -284,29 +287,36 @@ impl BrewingMethod {
 #[ts(export)]
 pub struct BrewingSession {
     pub id: Uuid,
-    
+
     // Equipment selection (from sump-it)
     pub bean_id: Uuid,
     pub grinder_id: Uuid,
     pub brewing_method: BrewingMethod,
-    
+
     // Brewing parameters (from rustyCoffy)
     pub grind_setting: i32,
     pub water_temp_celsius: Option<i32>,
     pub brew_time_seconds: Option<i32>,
     pub coffee_grams: f32,
     pub water_grams: f32,
-    
+
     // Results and feedback (from BeanIt + sump-it)
     pub rating: Option<f32>,
     pub tasting_notes: Option<String>,
     pub feedback: Option<String>,
     pub suggestions: Option<String>,
     pub is_template: bool,
-    
+
+    /// The brew has started but its result has not been recorded yet.
+    pub in_progress: bool,
+    /// Who brewed it, as typed on the device; there are no accounts.
+    pub brewed_by: Option<String>,
+    /// The second drinker's rating, on the same scale as `rating`.
+    pub second_rating: Option<f32>,
+
     // Calculated field
     pub coffee_ratio: Option<f32>,
-    
+
     // Timestamps
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -345,6 +355,9 @@ impl BrewingSession {
             suggestions: None,
             // A duplicate is a concrete brew to log, never a template.
             is_template: false,
+            in_progress: false,
+            brewed_by: None,
+            second_rating: None,
         }
     }
 }
@@ -396,6 +409,53 @@ pub struct CreateBrewingSessionRequest {
     pub feedback: Option<String>,
     pub suggestions: Option<String>,
     pub is_template: bool,
+
+    // Defaulted so clients that predate these fields can still log a brew.
+    #[serde(default)]
+    pub in_progress: bool,
+    #[serde(default)]
+    #[validate(length(max = 50))]
+    pub brewed_by: Option<String>,
+    #[serde(default)]
+    pub second_rating: Option<f32>,
+}
+
+/// The outcome of a brew. Replaces every result field and closes the brew if
+/// it was in progress; the recipe itself is never changed.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BrewResultRequest {
+    pub water_temp_celsius: Option<i32>,
+    pub brew_time_seconds: Option<i32>,
+    pub rating: Option<f32>,
+    pub second_rating: Option<f32>,
+    pub tasting_notes: Option<String>,
+    pub feedback: Option<String>,
+    pub suggestions: Option<String>,
+}
+
+/// A brew as listed in history, with the names a person recognises it by.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SessionListItem {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub session: BrewingSession,
+    pub bean_name: String,
+    pub roast_date: NaiveDate,
+    pub grinder_name: String,
+}
+
+/// A bean that can be brewed now, with the most recent brew made from it.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ActiveBean {
+    #[serde(flatten)]
+    pub bean: CoffeeBean,
+    pub last_brew: Option<BrewingSession>,
 }
 
 impl CreateBrewingSessionRequest {
@@ -441,6 +501,9 @@ pub fn apply_notes_to_session(
     session.feedback = request.feedback.clone();
     session.suggestions = request.suggestions.clone();
     session.is_template = request.is_template;
+    session.in_progress = request.in_progress;
+    session.brewed_by = request.brewed_by.clone();
+    session.second_rating = request.second_rating;
     session
 }
 
@@ -455,6 +518,11 @@ pub struct SessionFilter {
     pub grinder_type: Option<GrinderType>,
     pub brewing_method: Option<BrewingMethod>,
     pub rating_min: Option<f32>,
+    pub bean_id: Option<Uuid>,
+    pub brewed_from: Option<DateTime<Utc>>,
+    /// Exclusive, so adjoining ranges never share a brew.
+    pub brewed_before: Option<DateTime<Utc>>,
+    pub in_progress: Option<bool>,
     pub limit: Option<i32>,
     pub offset: Option<i32>,
 }
@@ -468,6 +536,10 @@ impl Default for SessionFilter {
             grinder_type: None,
             brewing_method: None,
             rating_min: None,
+            bean_id: None,
+            brewed_from: None,
+            brewed_before: None,
+            in_progress: None,
             limit: Some(50),
             offset: Some(0),
         }
@@ -520,7 +592,7 @@ impl ErrorResponse {
             details: None,
         }
     }
-    
+
     pub fn with_details(error: String, details: Vec<String>) -> Self {
         Self {
             error,
@@ -561,6 +633,7 @@ mod tests {
             max_setting: max,
             scale_type: Some("step".to_string()),
             description: None,
+            is_active: true,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }
@@ -582,6 +655,9 @@ mod tests {
             feedback: Some("Great".to_string()),
             suggestions: Some("None".to_string()),
             is_template: false,
+            in_progress: false,
+            brewed_by: None,
+            second_rating: None,
             coffee_ratio: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -663,14 +739,20 @@ mod tests {
         assert!(base.validate_comprehensive().is_ok());
 
         // Empty name rejected.
-        let bad_name = CreateCoffeeBeanRequest { name: "  ".to_string(), ..base.clone() };
+        let bad_name = CreateCoffeeBeanRequest {
+            name: "  ".to_string(),
+            ..base.clone()
+        };
         assert!(matches!(
             bad_name.validate_comprehensive(),
             Err(ValidationErrorType::BeanNameEmpty)
         ));
 
         // Empty origin rejected.
-        let bad_origin = CreateCoffeeBeanRequest { origin: "".to_string(), ..base.clone() };
+        let bad_origin = CreateCoffeeBeanRequest {
+            origin: "".to_string(),
+            ..base.clone()
+        };
         assert!(matches!(
             bad_origin.validate_comprehensive(),
             Err(ValidationErrorType::BeanOriginEmpty)
@@ -707,7 +789,10 @@ mod tests {
         ));
 
         // Untracked quantity validates.
-        let untracked = CreateCoffeeBeanRequest { remaining_grams: None, ..base.clone() };
+        let untracked = CreateCoffeeBeanRequest {
+            remaining_grams: None,
+            ..base.clone()
+        };
         assert!(untracked.validate_comprehensive().is_ok());
     }
 
@@ -823,10 +908,8 @@ mod tests {
         assert_eq!(simple.error, "boom");
         assert!(simple.details.is_none());
 
-        let detailed = ErrorResponse::with_details(
-            "bad".to_string(),
-            vec!["field: invalid".to_string()],
-        );
+        let detailed =
+            ErrorResponse::with_details("bad".to_string(), vec!["field: invalid".to_string()]);
         assert_eq!(detailed.error, "bad");
         assert_eq!(detailed.details.unwrap().len(), 1);
     }
@@ -846,6 +929,9 @@ mod tests {
             feedback: Some("Even extraction".to_string()),
             suggestions: Some("Grind one step finer".to_string()),
             is_template: true,
+            in_progress: false,
+            brewed_by: None,
+            second_rating: None,
         }
     }
 
@@ -892,13 +978,19 @@ mod tests {
             feedback: None,
             suggestions: None,
             is_template: false,
+            in_progress: false,
+            brewed_by: None,
+            second_rating: None,
             ..base
         };
 
         let enriched = apply_notes_to_session(base, &request);
         assert_eq!(enriched.tasting_notes.as_deref(), Some("Syrupy, chocolate"));
         assert_eq!(enriched.feedback.as_deref(), Some("Even extraction"));
-        assert_eq!(enriched.suggestions.as_deref(), Some("Grind one step finer"));
+        assert_eq!(
+            enriched.suggestions.as_deref(),
+            Some("Grind one step finer")
+        );
         assert!(enriched.is_template);
     }
 
@@ -911,6 +1003,9 @@ mod tests {
             feedback: None,
             suggestions: None,
             is_template: false,
+            in_progress: false,
+            brewed_by: None,
+            second_rating: None,
             ..sample_create_request()
         };
         let base = sample_session(18.0, 36.0); // starts with Some(..) notes

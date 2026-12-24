@@ -1,136 +1,103 @@
-import { describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
+import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { emptyBrewForm, recipeOf, type BrewFormData } from '@/lib/brew/recipe';
+import { makeGrinder, makeMethods, makeSession } from '@/test/fixtures';
+
 import { BrewingParameters } from './BrewingParameters';
-import { emptyBrewForm, type BrewFormData } from '@/lib/brew/recipe';
-import type { Grinder } from '@/lib/api/types';
 
-function grinder(overrides: Partial<Grinder> = {}): Grinder {
-  return {
-    id: 'grinder-1',
-    brand: 'Comandante',
-    model: 'C40',
-    grinderType: 'BurrConical',
-    minSetting: 5,
-    maxSetting: 30,
-    scaleType: 'step',
-    description: null,
-    createdAt: '2026-01-01T00:00:00Z',
-    updatedAt: '2026-01-01T00:00:00Z',
-    ...overrides,
-  };
-}
+const [v60] = makeMethods();
 
-function setup(overrides: Partial<BrewFormData> = {}, props: Partial<Parameters<typeof BrewingParameters>[0]> = {}) {
-  const updateFormData = vi.fn();
-  const formData = { ...emptyBrewForm(), ...overrides };
-  render(
+/** Holds the form like the workflow does, so typing behaves as it would there. */
+function Harness({
+  initial = {},
+  ...props
+}: { initial?: Partial<BrewFormData> } & Partial<Parameters<typeof BrewingParameters>[0]>) {
+  const [form, setForm] = useState<BrewFormData>({ ...emptyBrewForm(), ...initial });
+  return (
     <BrewingParameters
-      formData={formData}
-      updateFormData={updateFormData}
-      previousSessions={[]}
-      isLoading={false}
+      formData={form}
+      updateFormData={(updates) => setForm((current) => ({ ...current, ...updates }))}
       {...props}
     />
   );
-  return { updateFormData };
 }
 
 describe('BrewingParameters', () => {
-  it('shows the live coffee ratio from the current amounts', () => {
-    setup({ coffeeGrams: 20, waterGrams: 320 });
-    expect(screen.getByLabelText('coffee-ratio')).toHaveTextContent('1:16.0');
-  });
-
-  it('maps a cleared coffee input to zero', async () => {
+  it('works without limits, a grinder or a last brew', async () => {
     const user = userEvent.setup();
-    const { updateFormData } = setup({ coffeeGrams: 20 });
+    render(<Harness />);
+    expect(screen.getByTestId('coffee-ratio')).toHaveTextContent('1:16.0');
     await user.clear(screen.getByLabelText('Coffee'));
-    // Clearing sends an empty string which maps to 0.
-    expect(updateFormData).toHaveBeenLastCalledWith({ coffeeGrams: 0 });
+    expect(screen.getByTestId('coffee-ratio')).toHaveTextContent('1:--');
+    await user.click(screen.getByLabelText('Grind setting'));
+    await user.tab();
+    expect(screen.getByLabelText('Grind setting')).toHaveValue(20);
   });
 
-  it('updates coffee grams from a typed value', async () => {
+  it('keeps the chosen ratio when the dose is nudged', async () => {
     const user = userEvent.setup();
-    const { updateFormData } = setup({ coffeeGrams: 0 });
-    await user.type(screen.getByLabelText('Coffee'), '8');
-    expect(updateFormData).toHaveBeenLastCalledWith({ coffeeGrams: 8 });
+    render(<Harness limits={v60} />);
+    await user.click(screen.getByRole('button', { name: '1:15' }));
+    expect(screen.getByLabelText('Water')).toHaveValue(300);
+    expect(screen.getByRole('button', { name: '1:15' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Less coffee' }));
+    expect(screen.getByLabelText('Water')).toHaveValue(285);
+    await user.click(screen.getByRole('button', { name: 'More coffee' }));
+    expect(screen.getByLabelText('Water')).toHaveValue(300);
   });
 
-  it('updates water grams from a typed value', async () => {
+  it('shows each value against the limits of the method', async () => {
     const user = userEvent.setup();
-    const { updateFormData } = setup({ waterGrams: 0 });
-    await user.type(screen.getByLabelText('Water'), '5');
-    expect(updateFormData).toHaveBeenLastCalledWith({ waterGrams: 5 });
+    render(<Harness limits={v60} />);
+    expect(screen.getByText('10 g to 60 g')).toBeInTheDocument();
+    const water = screen.getByLabelText('Water');
+    await user.clear(water);
+    await user.type(water, '2000');
+    expect(screen.getByText('too high: 140 g to 1080 g')).toBeInTheDocument();
+    expect(screen.getByText('too high: 1:14 to 1:18')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Water temperature'), '50');
+    expect(screen.getByText('too low: 88 °C to 100 °C')).toBeInTheDocument();
+    await user.clear(screen.getByLabelText('Coffee'));
+    expect(screen.queryByText(/1:14 to 1:18/)).not.toBeInTheDocument();
   });
 
-  it('clamps the grind setting to the selected grinder range', async () => {
+  it('lets a grind be typed in full, then keeps it on the grinder', async () => {
     const user = userEvent.setup();
-    // A grinder whose max is 5; typing a single digit 9 exceeds it and clamps.
-    const { updateFormData } = setup(
-      { grindSetting: 0 },
-      { selectedGrinder: grinder({ minSetting: 0, maxSetting: 5 }) }
-    );
-    await user.type(screen.getByLabelText('Grind setting'), '9');
-    // 9 is above max 5, so it clamps to 5.
-    expect(updateFormData).toHaveBeenLastCalledWith({ grindSetting: 5 });
-    expect(screen.getByText('Range for Comandante C40: 0-5')).toBeInTheDocument();
+    render(<Harness selectedGrinder={makeGrinder({ minSetting: 5, maxSetting: 30 })} />);
+    const grind = screen.getByLabelText('Grind setting');
+    expect(grind).toHaveAccessibleDescription('Comandante C40 goes from 5 to 30');
+    await user.clear(grind);
+    await user.type(grind, '12');
+    await user.tab();
+    expect(grind).toHaveValue(12);
+    await user.clear(grind);
+    await user.type(grind, '99');
+    await user.tab();
+    expect(grind).toHaveValue(30);
   });
 
-  it('leaves the grind setting unbounded when no grinder is selected', async () => {
+  it('compares with the last brew and nudges towards one change', async () => {
     const user = userEvent.setup();
-    const { updateFormData } = setup({ grindSetting: 0 });
-    await user.type(screen.getByLabelText('Grind setting'), '7');
-    expect(updateFormData).toHaveBeenLastCalledWith({ grindSetting: 7 });
-    expect(screen.getByText('Select a grinder to bound this setting')).toBeInTheDocument();
+    render(<Harness lastBrew={recipeOf(makeSession())} />);
+    expect(screen.getByText('Same as last time.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Grind setting')).toHaveAccessibleDescription('Last: 20');
+    await user.click(screen.getByRole('button', { name: 'More grind setting' }));
+    expect(screen.getByText('Changed since last time: grind 20 → 21')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'More coffee' }));
+    expect(screen.getByText(/one thing at a time/)).toBeInTheDocument();
   });
 
-  it('clears the optional temperature to undefined when blanked', async () => {
+  it('speaks the ratio when an amount is left, not while typing', async () => {
     const user = userEvent.setup();
-    const { updateFormData } = setup({ waterTempCelsius: 93 });
-    await user.clear(screen.getByLabelText('Water temperature'));
-    expect(updateFormData).toHaveBeenLastCalledWith({ waterTempCelsius: undefined });
-  });
-
-  it('captures a typed temperature value', async () => {
-    const user = userEvent.setup();
-    // Start empty so a single keystroke yields exactly that number.
-    const { updateFormData } = setup({ waterTempCelsius: undefined });
-    await user.type(screen.getByLabelText('Water temperature'), '9');
-    expect(updateFormData).toHaveBeenLastCalledWith({ waterTempCelsius: 9 });
-  });
-
-  it('clears the optional brew time to undefined when blanked', async () => {
-    const user = userEvent.setup();
-    const { updateFormData } = setup({ brewTimeSeconds: 180 });
-    await user.clear(screen.getByLabelText('Brew time'));
-    expect(updateFormData).toHaveBeenLastCalledWith({ brewTimeSeconds: undefined });
-  });
-
-  it('captures a typed brew time value', async () => {
-    const user = userEvent.setup();
-    const { updateFormData } = setup({ brewTimeSeconds: undefined });
-    await user.type(screen.getByLabelText('Brew time'), '3');
-    expect(updateFormData).toHaveBeenLastCalledWith({ brewTimeSeconds: 3 });
-  });
-
-  it('shows a loading note while previous sessions load', () => {
-    setup({}, { isLoading: true });
-    expect(screen.getByText('Loading previous sessions…')).toBeInTheDocument();
-  });
-
-  it('shows how many previous sessions are available', () => {
-    render(
-      <BrewingParameters
-        formData={emptyBrewForm()}
-        updateFormData={vi.fn()}
-        previousSessions={[{} as never, {} as never]}
-        isLoading={false}
-      />
-    );
-    expect(
-      screen.getByText('2 previous session(s) available for reference.')
-    ).toBeInTheDocument();
+    render(<Harness />);
+    const water = screen.getByLabelText('Water');
+    await user.clear(water);
+    await user.type(water, '300');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    await user.tab();
+    expect(screen.getByRole('status')).toHaveTextContent('Ratio 1:15.0');
   });
 });
