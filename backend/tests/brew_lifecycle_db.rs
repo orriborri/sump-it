@@ -342,6 +342,32 @@ async fn pre_ground_coffee_is_brewed_without_a_grinder() {
 
 #[tokio::test]
 #[ignore = "requires a live Postgres (DATABASE_URL); run with --ignored"]
+async fn a_bag_without_a_roast_date_is_kept_as_such() {
+    let Some(pool) = setup_pool().await else {
+        return;
+    };
+    let grinder = create_grinder(&pool).await;
+    create_bean(&pool, "Dated", None).await;
+    let (status, body) = send(
+        &pool,
+        "POST",
+        "/beans",
+        json!({"name": "Undated", "origin": "Blend", "purchaseDate": "2024-01-03"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(body["roastDate"].is_null());
+    start(&pool, v60(body["id"].as_str().unwrap(), &grinder)).await;
+
+    // Known roasts come first, and history lists the brew all the same.
+    let beans = get(&pool, "/beans").await;
+    assert_eq!(beans["items"][0]["name"], "Dated");
+    assert_eq!(beans["items"][1]["name"], "Undated");
+    assert!(get(&pool, "/sessions").await["items"][0]["roastDate"].is_null());
+}
+
+#[tokio::test]
+#[ignore = "requires a live Postgres (DATABASE_URL); run with --ignored"]
 async fn bags_of_the_same_coffee_share_a_barcode() {
     let Some(pool) = setup_pool().await else {
         return;

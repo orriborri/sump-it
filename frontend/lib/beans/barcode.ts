@@ -59,11 +59,11 @@ export async function lookupProduct(barcode: string): Promise<Product> {
   }
 }
 
-/** The open bag to brew from: the oldest roast with this barcode. */
-export function bagToOpen<T extends Pick<CoffeeBean, 'barcode' | 'roastDate'>>(beans: T[], barcode: string): T | undefined {
+/** The open bag to brew from: the oldest with this barcode, by roast or else purchase date. */
+export function bagToOpen<T extends Pick<CoffeeBean, 'barcode' | 'roastDate' | 'purchaseDate'>>(beans: T[], barcode: string): T | undefined {
   return beans
     .filter((bean) => bean.barcode === barcode)
-    .sort((a, b) => a.roastDate.localeCompare(b.roastDate))[0];
+    .sort((a, b) => (a.roastDate ?? a.purchaseDate).localeCompare(b.roastDate ?? b.purchaseDate))[0];
 }
 
 /** The most recently bought bag with this barcode. */

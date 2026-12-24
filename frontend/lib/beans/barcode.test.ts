@@ -85,6 +85,9 @@ describe('bags with the same barcode', () => {
   it('opens the oldest roast and copies from the newest purchase', () => {
     expect(bagToOpen(bags, '96385074')?.id).toBe('old');
     expect(latestBag(bags, '96385074')?.id).toBe('new');
+    const undated = makeBean({ id: 'undated', barcode: '96385074', roastDate: null, purchaseDate: '2026-05-01' });
+    expect(bagToOpen([...bags, undated], '96385074')?.id).toBe('undated');
+    expect(bagToOpen([undated, ...bags], '96385074')?.id).toBe('undated');
     expect(bagToOpen(bags, '8000070020580')).toBeUndefined();
   });
 });

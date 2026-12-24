@@ -59,7 +59,7 @@ impl<'a> BeanService<'a> {
                 created_at, updated_at
             FROM coffee_beans
             WHERE is_active = true
-            ORDER BY roast_date DESC, name ASC
+            ORDER BY roast_date DESC NULLS LAST, name ASC
             LIMIT $1 OFFSET $2
             "#,
         )
@@ -298,7 +298,7 @@ mod tests {
         CreateCoffeeBeanRequest {
             name: "Yirgacheffe".to_string(),
             origin: "Ethiopia".to_string(),
-            roast_date: NaiveDate::from_ymd_opt(2024, 1, 1).expect("date"),
+            roast_date: NaiveDate::from_ymd_opt(2024, 1, 1),
             purchase_date: NaiveDate::from_ymd_opt(2024, 1, 3).expect("date"),
             remaining_grams: Some(250.0),
             variety: None,
@@ -328,7 +328,7 @@ mod tests {
     async fn create_bean_rejects_future_roast_date_as_rule_violation() {
         let pool = unreachable_pool();
         let request = CreateCoffeeBeanRequest {
-            roast_date: Utc::now().date_naive() + Duration::days(5),
+            roast_date: Some(Utc::now().date_naive() + Duration::days(5)),
             ..valid_request()
         };
 

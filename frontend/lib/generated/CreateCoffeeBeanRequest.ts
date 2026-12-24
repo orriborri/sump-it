@@ -3,7 +3,11 @@
 /**
  * Request for creating a new coffee bean
  */
-export type CreateCoffeeBeanRequest = { name: string, origin: string, roastDate: string, purchaseDate: string, remainingGrams: number | null, variety: string | null, processingMethod: string | null, 
+export type CreateCoffeeBeanRequest = { name: string, origin: string, 
+/**
+ * Unknown for bags that only show a best-before date.
+ */
+roastDate: string | null, purchaseDate: string, remainingGrams: number | null, variety: string | null, processingMethod: string | null, 
 /**
  * EAN/UPC on the bag. Defaulted so clients that predate it still work.
  */

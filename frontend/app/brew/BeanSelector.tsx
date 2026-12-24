@@ -47,7 +47,8 @@ const BeanOptionLabel: React.FC<{ bean: Bean }> = ({ bean }) => (
   <Box>
     <Typography variant="body1">{bean.name}</Typography>
     <Typography variant="caption" color="text.secondary" whiteSpace="normal">
-      {bean.origin} • {new Date(bean.roastDate).toLocaleDateString()}
+      {bean.origin}
+      {bean.roastDate && ` • ${new Date(bean.roastDate).toLocaleDateString()}`}
       {bean.remainingGrams !== null && ` • ${bean.remainingGrams} g left`}
       {brewsLeftLabel(bean) && ` • ${brewsLeftLabel(bean)}`}
     </Typography>
@@ -160,12 +161,14 @@ const BeanSelectColumn: React.FC<BeanSelectColumnProps> = ({
 
     {selectedBean && (
       <Box sx={{ mt: 2 }}>
-        <Chip
-          label={isFresh(selectedBean.roastDate, new Date()) ? 'Fresh beans' : 'Aged beans'}
-          color={isFresh(selectedBean.roastDate, new Date()) ? 'success' : 'default'}
-          size="small"
-          sx={{ mr: 1 }}
-        />
+        {selectedBean.roastDate && (
+          <Chip
+            label={isFresh(selectedBean.roastDate, new Date()) ? 'Fresh beans' : 'Aged beans'}
+            color={isFresh(selectedBean.roastDate, new Date()) ? 'success' : 'default'}
+            size="small"
+            sx={{ mr: 1 }}
+          />
+        )}
         {brewsLeftLabel(selectedBean) && (
           <Chip
             label={brewsLeftLabel(selectedBean)}

@@ -27,7 +27,8 @@ pub struct CoffeeBean {
     #[validate(length(min = 1, max = 100))]
     pub origin: String,
 
-    pub roast_date: NaiveDate,
+    /// Unknown for bags that only show a best-before date.
+    pub roast_date: Option<NaiveDate>,
     pub purchase_date: NaiveDate,
     pub remaining_grams: Option<f32>,
     pub variety: Option<String>,
@@ -71,7 +72,7 @@ impl CoffeeBean {
 pub fn validate_bean_fields(
     name: &str,
     origin: &str,
-    roast_date: NaiveDate,
+    roast_date: Option<NaiveDate>,
     purchase_date: NaiveDate,
     remaining_grams: Option<f32>,
 ) -> Result<(), ValidationErrorType> {
@@ -80,7 +81,7 @@ pub fn validate_bean_fields(
 
     let today = Utc::now().naive_utc().date();
 
-    if roast_date > today {
+    if roast_date.is_some_and(|date| date > today) {
         return Err(ValidationErrorType::RoastDateInFuture);
     }
 
@@ -114,7 +115,8 @@ pub struct CreateCoffeeBeanRequest {
     #[validate(length(min = 1, max = 100))]
     pub origin: String,
 
-    pub roast_date: NaiveDate,
+    /// Unknown for bags that only show a best-before date.
+    pub roast_date: Option<NaiveDate>,
     pub purchase_date: NaiveDate,
     pub remaining_grams: Option<f32>,
     pub variety: Option<String>,
@@ -467,7 +469,7 @@ pub struct SessionListItem {
     #[sqlx(flatten)]
     pub session: BrewingSession,
     pub bean_name: String,
-    pub roast_date: NaiveDate,
+    pub roast_date: Option<NaiveDate>,
     pub grinder_name: Option<String>,
 }
 
@@ -635,7 +637,7 @@ mod tests {
             id: Uuid::new_v4(),
             name: "Ethiopia Yirgacheffe".to_string(),
             origin: "Ethiopia".to_string(),
-            roast_date: today - Duration::days(roast_offset_days),
+            roast_date: Some(today - Duration::days(roast_offset_days)),
             purchase_date: today - Duration::days(roast_offset_days),
             remaining_grams: remaining,
             variety: Some("Heirloom".to_string()),
@@ -722,7 +724,7 @@ mod tests {
 
         // Future roast date is rejected with a named error.
         let mut future_roast = sample_bean(Some(100.0), 5);
-        future_roast.roast_date = Utc::now().naive_utc().date() + Duration::days(1);
+        future_roast.roast_date = Some(Utc::now().naive_utc().date() + Duration::days(1));
         assert!(matches!(
             future_roast.validate_comprehensive(),
             Err(ValidationErrorType::RoastDateInFuture)
@@ -753,7 +755,7 @@ mod tests {
         let base = CreateCoffeeBeanRequest {
             name: "Ethiopia Yirgacheffe".to_string(),
             origin: "Ethiopia".to_string(),
-            roast_date: today - Duration::days(5),
+            roast_date: Some(today - Duration::days(5)),
             purchase_date: today - Duration::days(3),
             remaining_grams: Some(250.0),
             variety: Some("Heirloom".to_string()),
@@ -787,7 +789,7 @@ mod tests {
 
         // Future roast date rejected.
         let future_roast = CreateCoffeeBeanRequest {
-            roast_date: today + Duration::days(1),
+            roast_date: Some(today + Duration::days(1)),
             ..base.clone()
         };
         assert!(matches!(

@@ -4,7 +4,7 @@ import type { BrewingMethod } from "./BrewingMethod";
 /**
  * A brew as listed in history, with the names a person recognises it by.
  */
-export type SessionListItem = { beanName: string, roastDate: string, grinderName: string | null, id: string, beanId: string, 
+export type SessionListItem = { beanName: string, roastDate: string | null, grinderName: string | null, id: string, beanId: string, 
 /**
  * Absent, like `grind_setting`, for coffee that was bought ground.
  */

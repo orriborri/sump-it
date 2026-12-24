@@ -218,3 +218,6 @@ barcode detector; other browsers take the number typed.
 brews have no grinder and no grind setting; brews of whole beans need both, and
 the backend enforces it. Scanning marks ground coffee when Open Food Facts lists
 it as such. The grind chart leaves these brews out.
+
+**Follow-up:** Make the roast date optional, because ground supermarket coffee
+usually shows only a best-before date. Without one, no freshness is shown.

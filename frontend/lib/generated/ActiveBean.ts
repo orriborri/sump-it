@@ -4,7 +4,11 @@ import type { BrewingSession } from "./BrewingSession";
 /**
  * A bean that can be brewed now, with the most recent brew made from it.
  */
-export type ActiveBean = { lastBrew: BrewingSession | null, id: string, name: string, origin: string, roastDate: string, purchaseDate: string, remainingGrams: number | null, variety: string | null, processingMethod: string | null, 
+export type ActiveBean = { lastBrew: BrewingSession | null, id: string, name: string, origin: string, 
+/**
+ * Unknown for bags that only show a best-before date.
+ */
+roastDate: string | null, purchaseDate: string, remainingGrams: number | null, variety: string | null, processingMethod: string | null, 
 /**
  * EAN/UPC on the bag; bags of the same coffee share it.
  */

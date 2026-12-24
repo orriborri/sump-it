@@ -48,7 +48,7 @@ export function beanToForm(bean: CoffeeBean): BeanFormState {
   return {
     name: bean.name,
     origin: bean.origin,
-    roastDate: bean.roastDate,
+    roastDate: bean.roastDate ?? '',
     purchaseDate: bean.purchaseDate,
     remainingGrams: bean.remainingGrams == null ? '' : String(bean.remainingGrams),
     variety: bean.variety ?? '',
@@ -110,7 +110,7 @@ export function formatRemaining(remainingGrams: number | null): string {
  * gets an immediate, clearly named error. Returns an error message, or `null`
  * when the form is valid.
  *
- * Rules: non-empty name and origin, no future roast/purchase dates, and a
+ * Rules: non-empty name and origin, a purchase date, no future dates, and a
  * non-negative numeric remaining-grams value when provided.
  */
 export function validateBeanForm(form: BeanFormState, today: Date): string | null {
@@ -119,9 +119,6 @@ export function validateBeanForm(form: BeanFormState, today: Date): string | nul
   }
   if (form.origin.trim() === '') {
     return 'Origin is required';
-  }
-  if (form.roastDate === '') {
-    return 'Roast date is required';
   }
   if (form.purchaseDate === '') {
     return 'Purchase date is required';
@@ -164,7 +161,7 @@ export function formToRequest(form: BeanFormState): CreateCoffeeBeanRequest {
   return {
     name: form.name.trim(),
     origin: form.origin.trim(),
-    roastDate: form.roastDate,
+    roastDate: form.roastDate === '' ? null : form.roastDate,
     purchaseDate: form.purchaseDate,
     remainingGrams: trimmedGrams === '' ? null : Number(trimmedGrams),
     variety: variety === '' ? null : variety,

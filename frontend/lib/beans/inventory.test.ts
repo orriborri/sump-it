@@ -139,10 +139,10 @@ describe('validateBeanForm', () => {
     expect(validateBeanForm(validForm({ origin: '' }), TODAY)).toBe('Origin is required');
   });
 
-  it('requires a roast date', () => {
-    expect(validateBeanForm(validForm({ roastDate: '' }), TODAY)).toBe(
-      'Roast date is required'
-    );
+  it('allows an unknown roast date', () => {
+    expect(validateBeanForm(validForm({ roastDate: '' }), TODAY)).toBeNull();
+    expect(formToRequest(validForm({ roastDate: '' })).roastDate).toBeNull();
+    expect(beanToForm(makeBean({ roastDate: null })).roastDate).toBe('');
   });
 
   it('requires a purchase date', () => {

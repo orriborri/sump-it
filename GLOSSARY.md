@@ -9,7 +9,7 @@
   - Remaining grams cannot be negative
   - Each bean is one bag; bags of the same coffee share a barcode (EAN/UPC)
   - Roast date must be before purchase date
-  - Beans are considered "fresh" within 30 days of roast
+  - Beans are considered "fresh" within 30 days of roast; without a roast date, freshness is unknown
 
 ### Grinder
 - **Definition**: Coffee grinding equipment with setting ranges

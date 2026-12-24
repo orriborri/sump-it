@@ -166,7 +166,7 @@ describe('BeanManager', () => {
     const beans = [
       makeBean({ id: 'b1', name: 'Konga', remainingGrams: 31, lastBrew }),
       makeBean({ id: 'b2', name: 'Unrated', lastBrew: { ...lastBrew, rating: null } }),
-      makeBean({ id: 'b3', name: 'New bag', preGround: true }),
+      makeBean({ id: 'b3', name: 'New bag', preGround: true, roastDate: null }),
     ];
     render(<BeanManager client={makeClient({ getActive: () => Promise.resolve({ data: beans }) })} now={NOW} />);
 
@@ -179,6 +179,9 @@ describe('BeanManager', () => {
       within(screen.getByRole('article', { name: 'New bag' })).getByRole('link', { name: 'Brew this' })
     ).toHaveAttribute('href', '/brew?beanId=b3');
     expect(screen.getByText(/Ethiopia • Pre-ground • 250g/)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('article', { name: 'New bag' })).queryByText(/Fresh|Aged/)
+    ).not.toBeInTheDocument();
   });
 
   it('adds a bean through the dialog', async () => {
