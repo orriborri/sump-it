@@ -641,7 +641,7 @@ async fn session_error_mapping_through_router() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(body["error"], "Grinder not found");
+    assert_eq!(body["error"], "Grinder not found or inactive");
 
     // (d) Bean not found -> 404 (`SaveError::BeanNotFound`).
     let (status, body) = send(
