@@ -7,7 +7,7 @@
 // network.
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -29,13 +29,16 @@ import {
   Typography,
 } from '@mui/material';
 
+import { BarcodeScanner } from '@/app/shared/BarcodeScanner';
 import { coffeeBrewerClient } from '@/lib/trpc/client';
+import { latestBag, lookupProduct, normalizeBarcode } from '@/lib/beans/barcode';
 import type { ActiveBean, BeanUsageRecord, CoffeeBean } from '@/lib/api/types';
 import { brewAgainHref, brewsLeftLabel, describeAmounts } from '@/lib/brew/recipe';
 import { methodLabel } from '@/lib/sessions/history';
 import {
   beanToForm,
   emptyBeanForm,
+  formFromScan,
   formatRemaining,
   formatUsageDate,
   formatUsageRating,
@@ -52,6 +55,8 @@ export type BeanClient = typeof coffeeBrewerClient.beans;
 export interface BeanManagerProps {
   /** Injected bean client; defaults to the real typed client. */
   client?: BeanClient;
+  /** Injected product catalogue; defaults to Open Food Facts. */
+  lookup?: typeof lookupProduct;
   /** Injected clock; defaults to the real current time. */
   now?: () => Date;
 }
@@ -186,6 +191,8 @@ interface BeanEditorDialogProps {
   formError: string | null;
   /** A successful continuous-entry save message, if any. */
   formSuccess: string | null;
+  /** Where the details of a scanned bag came from, if one was scanned. */
+  scanNote: string | null;
   /** Whether successful creates should leave the dialog open. */
   addMany: boolean;
   /** Updates a single form field. */
@@ -205,6 +212,7 @@ const BeanEditorDialog: React.FC<BeanEditorDialogProps> = ({
   form,
   formError,
   formSuccess,
+  scanNote,
   addMany,
   updateField,
   onAddManyChange,
@@ -225,6 +233,7 @@ const BeanEditorDialog: React.FC<BeanEditorDialogProps> = ({
             {formSuccess}
           </Alert>
         )}
+        {scanNote !== null && <Alert severity="info">{scanNote}</Alert>}
         <TextField
           label="Name"
           value={form.name}
@@ -263,6 +272,12 @@ const BeanEditorDialog: React.FC<BeanEditorDialogProps> = ({
           label="Processing method"
           value={form.processingMethod}
           onChange={e => updateField('processingMethod', e.target.value)}
+        />
+        <TextField
+          label="Barcode"
+          value={form.barcode}
+          inputProps={{ inputMode: 'numeric' }}
+          onChange={e => updateField('barcode', e.target.value)}
         />
         {editingId === null && (
           <FormControlLabel
@@ -335,6 +350,7 @@ const UsageDialog: React.FC<UsageDialogProps> = ({ usage, beanName, onClose }) =
  */
 export function BeanManager({
   client = coffeeBrewerClient.beans,
+  lookup = lookupProduct,
   now = () => new Date(),
 }: BeanManagerProps) {
   const [beans, setBeans] = useState<ActiveBean[]>([]);
@@ -348,6 +364,8 @@ export function BeanManager({
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [addMany, setAddMany] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanNote, setScanNote] = useState<string | null>(null);
 
   // Usage-history dialog state.
   const [usage, setUsage] = useState<BeanUsageRecord[] | null>(null);
@@ -378,8 +396,36 @@ export function BeanManager({
     setFormError(null);
     setFormSuccess(null);
     setAddMany(false);
+    setScanNote(null);
     setEditorOpen(true);
   };
+
+  /** Open the editor for a new bag of a scanned coffee, filled in as far as possible. */
+  const openScanned = async (barcode: string) => {
+    setScanning(false);
+    const [bags, product] = await Promise.all([client.list({ limit: 100 }), lookup(barcode)]);
+    const known = bags.data?.items ?? [];
+    openAdd();
+    setForm(formFromScan(barcode, known, product, now()));
+    setScanNote(
+      latestBag(known, barcode)
+        ? 'Filled in from your last bag. Add the roast date.'
+        : product.name
+          ? 'Filled in from Open Food Facts. Check it and add what is missing.'
+          : 'This coffee is new here. Fill it in once, and the next bag is filled in for you.'
+    );
+  };
+
+  // The brew page links here with a barcode it did not recognise.
+  const linked = useRef(false);
+  useEffect(() => {
+    const barcode = normalizeBarcode(new URLSearchParams(window.location.search).get('barcode') ?? '');
+    if (barcode && !linked.current) {
+      linked.current = true;
+      window.history.replaceState(null, '', window.location.pathname);
+      void openScanned(barcode);
+    }
+  });
 
   /** Open the editor with the selected bean. */
   const openEdit = (bean: CoffeeBean) => {
@@ -388,6 +434,7 @@ export function BeanManager({
     setFormError(null);
     setFormSuccess(null);
     setAddMany(false);
+    setScanNote(null);
     setEditorOpen(true);
   };
 
@@ -425,6 +472,7 @@ export function BeanManager({
 
     if (editingId === null && addMany) {
       setForm(emptyBeanForm());
+      setScanNote(null);
       setFormError(null);
       setFormSuccess('Bean added. You can add another.');
     } else {
@@ -470,10 +518,17 @@ export function BeanManager({
         <Typography variant="h4" component="h1" color="primary" fontWeight={600}>
           Beans
         </Typography>
-        <Button variant="contained" onClick={openAdd}>
-          Add Bean
-        </Button>
+        <Stack direction="row" spacing={1}>
+          <Button variant="outlined" onClick={() => setScanning(true)}>
+            Scan bag
+          </Button>
+          <Button variant="contained" onClick={openAdd}>
+            Add Bean
+          </Button>
+        </Stack>
       </Stack>
+
+      {scanning && <BarcodeScanner onClose={() => setScanning(false)} onScan={(barcode) => void openScanned(barcode)} />}
 
       {error !== null && (
         <Alert severity="error" sx={{ mb: 2 }} role="alert">
@@ -497,6 +552,7 @@ export function BeanManager({
         form={form}
         formError={formError}
         formSuccess={formSuccess}
+        scanNote={scanNote}
         addMany={addMany}
         updateField={updateField}
         onAddManyChange={setAddMany}

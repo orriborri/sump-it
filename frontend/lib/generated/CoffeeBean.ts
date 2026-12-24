@@ -3,4 +3,8 @@
 /**
  * Coffee bean with inventory tracking (from rustyCoffy + BeanIt)
  */
-export type CoffeeBean = { id: string, name: string, origin: string, roastDate: string, purchaseDate: string, remainingGrams: number | null, variety: string | null, processingMethod: string | null, isActive: boolean, createdAt: string, updatedAt: string, };
+export type CoffeeBean = { id: string, name: string, origin: string, roastDate: string, purchaseDate: string, remainingGrams: number | null, variety: string | null, processingMethod: string | null, 
+/**
+ * EAN/UPC on the bag; bags of the same coffee share it.
+ */
+barcode: string | null, isActive: boolean, createdAt: string, updatedAt: string, };

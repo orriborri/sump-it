@@ -278,6 +278,39 @@ async fn history_rows_are_named_and_filter_by_bean_and_brew_date() {
 
 #[tokio::test]
 #[ignore = "requires a live Postgres (DATABASE_URL); run with --ignored"]
+async fn bags_of_the_same_coffee_share_a_barcode() {
+    let Some(pool) = setup_pool().await else {
+        return;
+    };
+    let mut bag = json!({"name": "Qualita Oro", "origin": "Blend", "roastDate": "2024-01-01",
+        "purchaseDate": "2024-01-03", "remainingGrams": 250.0, "barcode": "8000070020580"});
+    for _ in 0..2 {
+        let (status, body) = send(&pool, "POST", "/beans", bag.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["barcode"], "8000070020580");
+    }
+    let active = get(&pool, "/beans/active").await;
+    assert_eq!(active[1]["barcode"], "8000070020580");
+    assert_eq!(
+        get(&pool, "/beans").await["items"][0]["barcode"],
+        "8000070020580"
+    );
+
+    let uri = format!("/beans/{}", active[0]["id"].as_str().unwrap());
+    bag["barcode"] = Value::Null;
+    let (status, updated) = send(&pool, "PUT", &uri, bag.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert!(updated["barcode"].is_null());
+
+    for bad in ["", "123", "80000700205801234", "80000x0020580"] {
+        bag["barcode"] = json!(bad);
+        let (status, _) = send(&pool, "POST", "/beans", bag.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a live Postgres (DATABASE_URL); run with --ignored"]
 async fn methods_endpoint_serves_the_recipe_table() {
     let Some(pool) = setup_pool().await else {
         return;

@@ -195,3 +195,15 @@ work builds on the grinder soft delete in
 [PR #213](https://github.com/orriborri/sump-it/pull/213). See
 [ADR 0004](adr/0004-serve-recipe-limits.md) and
 [ADR 0005](adr/0005-brew-lifecycle.md).
+
+## 2026-12-24 — Scan bean barcodes
+
+**Source:** User request in a coding session.
+
+**Request:** Add and select coffee beans by scanning EAN codes.
+
+**Clarifications and decisions:** Each bean is one bag, so bags of the same
+coffee share a barcode. Scanning on the brew page chooses the oldest open bag.
+Scanning on the beans page fills in a new bag from the last one, or from Open
+Food Facts, which the browser asks directly. Reading uses the browser's own
+barcode detector; other browsers take the number typed.

@@ -32,6 +32,8 @@ pub struct CoffeeBean {
     pub remaining_grams: Option<f32>,
     pub variety: Option<String>,
     pub processing_method: Option<String>,
+    /// EAN/UPC on the bag; bags of the same coffee share it.
+    pub barcode: Option<String>,
     pub is_active: bool,
 
     // Timestamps
@@ -89,6 +91,16 @@ pub fn validate_bean_fields(
     Ok(())
 }
 
+/// Accepts the digits of an EAN-8, UPC-A, EAN-13 or GTIN-14.
+fn validate_barcode(barcode: &str) -> Result<(), validator::ValidationError> {
+    let digits = barcode.bytes().all(|byte| byte.is_ascii_digit());
+    if digits && (8..=14).contains(&barcode.len()) {
+        Ok(())
+    } else {
+        Err(validator::ValidationError::new("barcode"))
+    }
+}
+
 /// Request for creating a new coffee bean
 #[derive(Debug, Clone, Serialize, Deserialize, Validate, TS)]
 #[serde(rename_all = "camelCase")]
@@ -105,6 +117,10 @@ pub struct CreateCoffeeBeanRequest {
     pub remaining_grams: Option<f32>,
     pub variety: Option<String>,
     pub processing_method: Option<String>,
+    /// EAN/UPC on the bag. Defaulted so clients that predate it still work.
+    #[serde(default)]
+    #[validate(custom(function = validate_barcode))]
+    pub barcode: Option<String>,
 }
 
 impl CreateCoffeeBeanRequest {
@@ -617,6 +633,7 @@ mod tests {
             remaining_grams: remaining,
             variety: Some("Heirloom".to_string()),
             processing_method: Some("Washed".to_string()),
+            barcode: None,
             is_active: true,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -733,6 +750,7 @@ mod tests {
             remaining_grams: Some(250.0),
             variety: Some("Heirloom".to_string()),
             processing_method: Some("Washed".to_string()),
+            barcode: None,
         };
 
         // A well-formed request validates.

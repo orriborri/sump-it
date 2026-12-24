@@ -27,6 +27,7 @@ function makeBean(overrides: Partial<ActiveBean> = {}): ActiveBean {
     remainingGrams: 250,
     variety: 'Heirloom',
     processingMethod: 'Washed',
+    barcode: null,
     isActive: true,
     createdAt: '2026-06-02T00:00:00Z',
     updatedAt: '2026-06-02T00:00:00Z',
@@ -384,5 +385,72 @@ describe('BeanManager', () => {
 
     await user.click(screen.getByRole('button', { name: 'History' }));
     await waitFor(() => expect(screen.getByText('usage failed')).toBeInTheDocument());
+  });
+});
+
+describe('scanning a bag', () => {
+  const BARCODE = '8000070020580';
+  const listOf = (items: ActiveBean[]) => () =>
+    Promise.resolve({ data: { items, total: items.length, page: 1, pageSize: 100, hasMore: false } });
+
+  /** Open the page and enter the barcode by hand, as a browser without a scanner would. */
+  async function scan(client: BeanClient, lookup = vi.fn(async () => ({}))) {
+    const user = userEvent.setup();
+    render(<BeanManager client={client} lookup={lookup} now={NOW} />);
+    await user.click(await screen.findByRole('button', { name: 'Scan bag' }));
+    await user.type(screen.getByLabelText('Or type the number'), `${BARCODE}{Enter}`);
+    return { user, lookup };
+  }
+
+  it('fills in a new coffee from the catalogue and saves its barcode', async () => {
+    const create = vi.fn(() => Promise.resolve({ data: makeBean() }));
+    const { user, lookup } = await scan(
+      makeClient({ create }),
+      vi.fn(async () => ({ name: 'Lavazza Qualita Oro', grams: 250 }))
+    );
+    expect(await screen.findByText(/Filled in from Open Food Facts/)).toBeInTheDocument();
+    expect(lookup).toHaveBeenCalledWith(BARCODE);
+    expect(screen.getByLabelText('Name')).toHaveValue('Lavazza Qualita Oro');
+    await user.type(screen.getByLabelText('Origin'), 'Blend');
+    await user.type(screen.getByLabelText('Roast date'), '2026-06-10');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ barcode: BARCODE, remainingGrams: 250, purchaseDate: '2026-06-15' })
+      )
+    );
+  });
+
+  it('fills in another bag from the last one', async () => {
+    await scan(makeClient({ list: listOf([makeBean({ barcode: BARCODE })]) }));
+    expect(await screen.findByText(/Filled in from your last bag/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Variety')).toHaveValue('Heirloom');
+    expect(screen.getByLabelText('Roast date')).toHaveValue('');
+  });
+
+  it('lets an unknown coffee be typed, even when the bags cannot be read', async () => {
+    const { user } = await scan(makeClient({ list: () => Promise.resolve({ error: 'offline' }) }));
+    expect(await screen.findByText(/This coffee is new here/)).toBeInTheDocument();
+    const barcode = screen.getByLabelText('Barcode');
+    expect(barcode).toHaveValue(BARCODE);
+    await user.type(barcode, '1');
+    expect(barcode).toHaveValue(`${BARCODE}1`);
+  });
+
+  it('continues from a link on the brew page, once', async () => {
+    window.history.replaceState(null, '', `/beans?barcode=${BARCODE}`);
+    const lookup = vi.fn(async () => ({}));
+    render(<BeanManager client={makeClient()} lookup={lookup} now={NOW} />);
+    expect(await screen.findByText(/This coffee is new here/)).toBeInTheDocument();
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe('');
+  });
+
+  it('can be closed without scanning', async () => {
+    const user = userEvent.setup();
+    render(<BeanManager client={makeClient()} now={NOW} />);
+    await user.click(await screen.findByRole('button', { name: 'Scan bag' }));
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 });

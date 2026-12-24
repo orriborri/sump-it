@@ -40,6 +40,7 @@ export function makeBean(overrides: Partial<ActiveBean> = {}): ActiveBean {
     remainingGrams: 250,
     variety: null,
     processingMethod: null,
+    barcode: null,
     isActive: true,
     createdAt: '2026-06-02T00:00:00Z',
     updatedAt: '2026-06-02T00:00:00Z',

@@ -203,6 +203,44 @@ describe('starting from an earlier brew', () => {
   });
 });
 
+describe('scanning a bag', () => {
+  const BARCODE = '8000070020580';
+  const scan = async () => {
+    await press('Scan bag');
+    await user.type(field('Or type the number'), `${BARCODE}{Enter}`);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  };
+
+  it('chooses the oldest open bag and its last recipe', async () => {
+    client.beans.getActive.mockResolvedValue({
+      data: [
+        makeBean({ id: 'newer', name: 'Newer', barcode: BARCODE, roastDate: '2026-06-10' }),
+        makeBean({ name: 'Older', barcode: BARCODE, lastBrew }),
+      ],
+    });
+    await open();
+    await scan();
+    await press('Next');
+    expect(screen.getByText('✓ Older · Comandante C40 · V60')).toBeInTheDocument();
+    expect(field('Grind setting')).toHaveValue(24);
+  });
+
+  it('offers to add a bag it does not know, until another is chosen', async () => {
+    await open();
+    await scan();
+    expect(screen.getByRole('link', { name: 'Add this bag' })).toHaveAttribute('href', `/beans?barcode=${BARCODE}`);
+    await pick('Coffee Bean', 'Yirgacheffe');
+    expect(screen.queryByRole('link', { name: 'Add this bag' })).not.toBeInTheDocument();
+  });
+
+  it('can be closed without scanning', async () => {
+    await open();
+    await press('Scan bag');
+    await press('Close');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+});
+
 describe('finishing a brew', () => {
   it('saves the result and offers the page for the next brew', async () => {
     await startBrew();
