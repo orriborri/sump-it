@@ -27,13 +27,16 @@ pub struct CoffeeBean {
     #[validate(length(min = 1, max = 100))]
     pub origin: String,
 
-    pub roast_date: NaiveDate,
+    /// Unknown for bags that only show a best-before date.
+    pub roast_date: Option<NaiveDate>,
     pub purchase_date: NaiveDate,
     pub remaining_grams: Option<f32>,
     pub variety: Option<String>,
     pub processing_method: Option<String>,
     /// EAN/UPC on the bag; bags of the same coffee share it.
     pub barcode: Option<String>,
+    /// Bought ground, so it is brewed without a grinder.
+    pub pre_ground: bool,
     pub is_active: bool,
 
     // Timestamps
@@ -69,7 +72,7 @@ impl CoffeeBean {
 pub fn validate_bean_fields(
     name: &str,
     origin: &str,
-    roast_date: NaiveDate,
+    roast_date: Option<NaiveDate>,
     purchase_date: NaiveDate,
     remaining_grams: Option<f32>,
 ) -> Result<(), ValidationErrorType> {
@@ -78,7 +81,7 @@ pub fn validate_bean_fields(
 
     let today = Utc::now().naive_utc().date();
 
-    if roast_date > today {
+    if roast_date.is_some_and(|date| date > today) {
         return Err(ValidationErrorType::RoastDateInFuture);
     }
 
@@ -112,7 +115,8 @@ pub struct CreateCoffeeBeanRequest {
     #[validate(length(min = 1, max = 100))]
     pub origin: String,
 
-    pub roast_date: NaiveDate,
+    /// Unknown for bags that only show a best-before date.
+    pub roast_date: Option<NaiveDate>,
     pub purchase_date: NaiveDate,
     pub remaining_grams: Option<f32>,
     pub variety: Option<String>,
@@ -121,6 +125,9 @@ pub struct CreateCoffeeBeanRequest {
     #[serde(default)]
     #[validate(custom(function = validate_barcode))]
     pub barcode: Option<String>,
+    /// Bought ground. Defaulted so clients that predate it still work.
+    #[serde(default)]
+    pub pre_ground: bool,
 }
 
 impl CreateCoffeeBeanRequest {
@@ -306,11 +313,12 @@ pub struct BrewingSession {
 
     // Equipment selection (from sump-it)
     pub bean_id: Uuid,
-    pub grinder_id: Uuid,
+    /// Absent, like `grind_setting`, for coffee that was bought ground.
+    pub grinder_id: Option<Uuid>,
     pub brewing_method: BrewingMethod,
 
     // Brewing parameters (from rustyCoffy)
-    pub grind_setting: i32,
+    pub grind_setting: Option<i32>,
     pub water_temp_celsius: Option<i32>,
     pub brew_time_seconds: Option<i32>,
     pub coffee_grams: f32,
@@ -395,14 +403,15 @@ impl BrewingSession {
 #[ts(export)]
 pub struct CreateBrewingSessionRequest {
     pub bean_id: Uuid,
-    pub grinder_id: Uuid,
+    /// Absent, like `grind_setting`, for coffee that was bought ground.
+    pub grinder_id: Option<Uuid>,
     pub brewing_method: BrewingMethod,
 
     // A grind setting is a physical dial position and is never negative,
     // regardless of method; the method-specific upper bound is the selected
     // grinder's `max_setting`, enforced in `recipe::validate`.
     #[validate(range(min = 0))]
-    pub grind_setting: i32,
+    pub grind_setting: Option<i32>,
 
     // No global range: Espresso wants ~90 °C while Cold Brew wants ~20 °C, so
     // the accepted temperature band is per method (recipe table).
@@ -460,8 +469,8 @@ pub struct SessionListItem {
     #[sqlx(flatten)]
     pub session: BrewingSession,
     pub bean_name: String,
-    pub roast_date: NaiveDate,
-    pub grinder_name: String,
+    pub roast_date: Option<NaiveDate>,
+    pub grinder_name: Option<String>,
 }
 
 /// A bean that can be brewed now, with the most recent brew made from it.
@@ -628,12 +637,13 @@ mod tests {
             id: Uuid::new_v4(),
             name: "Ethiopia Yirgacheffe".to_string(),
             origin: "Ethiopia".to_string(),
-            roast_date: today - Duration::days(roast_offset_days),
+            roast_date: Some(today - Duration::days(roast_offset_days)),
             purchase_date: today - Duration::days(roast_offset_days),
             remaining_grams: remaining,
             variety: Some("Heirloom".to_string()),
             processing_method: Some("Washed".to_string()),
             barcode: None,
+            pre_ground: false,
             is_active: true,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -660,9 +670,9 @@ mod tests {
         BrewingSession {
             id: Uuid::new_v4(),
             bean_id: Uuid::new_v4(),
-            grinder_id: Uuid::new_v4(),
+            grinder_id: Some(Uuid::new_v4()),
             brewing_method: BrewingMethod::V60,
-            grind_setting: 20,
+            grind_setting: Some(20),
             water_temp_celsius: Some(93),
             brew_time_seconds: Some(180),
             coffee_grams: coffee,
@@ -714,7 +724,7 @@ mod tests {
 
         // Future roast date is rejected with a named error.
         let mut future_roast = sample_bean(Some(100.0), 5);
-        future_roast.roast_date = Utc::now().naive_utc().date() + Duration::days(1);
+        future_roast.roast_date = Some(Utc::now().naive_utc().date() + Duration::days(1));
         assert!(matches!(
             future_roast.validate_comprehensive(),
             Err(ValidationErrorType::RoastDateInFuture)
@@ -745,12 +755,13 @@ mod tests {
         let base = CreateCoffeeBeanRequest {
             name: "Ethiopia Yirgacheffe".to_string(),
             origin: "Ethiopia".to_string(),
-            roast_date: today - Duration::days(5),
+            roast_date: Some(today - Duration::days(5)),
             purchase_date: today - Duration::days(3),
             remaining_grams: Some(250.0),
             variety: Some("Heirloom".to_string()),
             processing_method: Some("Washed".to_string()),
             barcode: None,
+            pre_ground: false,
         };
 
         // A well-formed request validates.
@@ -778,7 +789,7 @@ mod tests {
 
         // Future roast date rejected.
         let future_roast = CreateCoffeeBeanRequest {
-            roast_date: today + Duration::days(1),
+            roast_date: Some(today + Duration::days(1)),
             ..base.clone()
         };
         assert!(matches!(
@@ -935,9 +946,9 @@ mod tests {
     fn sample_create_request() -> CreateBrewingSessionRequest {
         CreateBrewingSessionRequest {
             bean_id: Uuid::new_v4(),
-            grinder_id: Uuid::new_v4(),
+            grinder_id: Some(Uuid::new_v4()),
             brewing_method: BrewingMethod::Espresso,
-            grind_setting: 12,
+            grind_setting: Some(12),
             water_temp_celsius: Some(93),
             brew_time_seconds: Some(30),
             coffee_grams: 18.0,
@@ -962,7 +973,7 @@ mod tests {
         assert_eq!(params.bean_id, request.bean_id);
         assert_eq!(params.grinder_id, request.grinder_id);
         assert_eq!(params.brewing_method, BrewingMethod::Espresso);
-        assert_eq!(params.grind_setting, 12);
+        assert_eq!(params.grind_setting, Some(12));
         assert_eq!(params.coffee_grams, 18.0);
         assert_eq!(params.water_grams, 36.0);
         assert_eq!(params.water_temp_celsius, Some(93));

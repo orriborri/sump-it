@@ -15,7 +15,7 @@ import { latestBag, normalizeBarcode, type Product } from './barcode';
 /** Number of days within which roasted beans are considered fresh. */
 export const FRESHNESS_WINDOW_DAYS = 30;
 
-/** Editable bean form state. All fields are strings so inputs stay controlled. */
+/** Editable bean form state. Typed fields are strings so inputs stay controlled. */
 export interface BeanFormState {
   name: string;
   origin: string;
@@ -25,6 +25,7 @@ export interface BeanFormState {
   variety: string;
   processingMethod: string;
   barcode: string;
+  preGround: boolean;
 }
 
 /** An empty form, used for the "add bean" flow. */
@@ -38,6 +39,7 @@ export function emptyBeanForm(): BeanFormState {
     variety: '',
     processingMethod: '',
     barcode: '',
+    preGround: false,
   };
 }
 
@@ -46,12 +48,13 @@ export function beanToForm(bean: CoffeeBean): BeanFormState {
   return {
     name: bean.name,
     origin: bean.origin,
-    roastDate: bean.roastDate,
+    roastDate: bean.roastDate ?? '',
     purchaseDate: bean.purchaseDate,
     remainingGrams: bean.remainingGrams == null ? '' : String(bean.remainingGrams),
     variety: bean.variety ?? '',
     processingMethod: bean.processingMethod ?? '',
     barcode: bean.barcode ?? '',
+    preGround: bean.preGround,
   };
 }
 
@@ -70,6 +73,7 @@ export function formFromScan(barcode: string, bags: CoffeeBean[], product: Produ
     variety: last?.variety ?? '',
     processingMethod: last?.processingMethod ?? '',
     barcode,
+    preGround: last?.preGround ?? product.preGround ?? false,
   };
 }
 
@@ -106,7 +110,7 @@ export function formatRemaining(remainingGrams: number | null): string {
  * gets an immediate, clearly named error. Returns an error message, or `null`
  * when the form is valid.
  *
- * Rules: non-empty name and origin, no future roast/purchase dates, and a
+ * Rules: non-empty name and origin, a purchase date, no future dates, and a
  * non-negative numeric remaining-grams value when provided.
  */
 export function validateBeanForm(form: BeanFormState, today: Date): string | null {
@@ -115,9 +119,6 @@ export function validateBeanForm(form: BeanFormState, today: Date): string | nul
   }
   if (form.origin.trim() === '') {
     return 'Origin is required';
-  }
-  if (form.roastDate === '') {
-    return 'Roast date is required';
   }
   if (form.purchaseDate === '') {
     return 'Purchase date is required';
@@ -160,12 +161,13 @@ export function formToRequest(form: BeanFormState): CreateCoffeeBeanRequest {
   return {
     name: form.name.trim(),
     origin: form.origin.trim(),
-    roastDate: form.roastDate,
+    roastDate: form.roastDate === '' ? null : form.roastDate,
     purchaseDate: form.purchaseDate,
     remainingGrams: trimmedGrams === '' ? null : Number(trimmedGrams),
     variety: variety === '' ? null : variety,
     processingMethod: processingMethod === '' ? null : processingMethod,
     barcode: normalizeBarcode(form.barcode),
+    preGround: form.preGround,
   };
 }
 

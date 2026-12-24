@@ -28,6 +28,7 @@ function makeBean(overrides: Partial<ActiveBean> = {}): ActiveBean {
     variety: 'Heirloom',
     processingMethod: 'Washed',
     barcode: null,
+    preGround: false,
     isActive: true,
     createdAt: '2026-06-02T00:00:00Z',
     updatedAt: '2026-06-02T00:00:00Z',
@@ -165,7 +166,7 @@ describe('BeanManager', () => {
     const beans = [
       makeBean({ id: 'b1', name: 'Konga', remainingGrams: 31, lastBrew }),
       makeBean({ id: 'b2', name: 'Unrated', lastBrew: { ...lastBrew, rating: null } }),
-      makeBean({ id: 'b3', name: 'New bag' }),
+      makeBean({ id: 'b3', name: 'New bag', preGround: true, roastDate: null }),
     ];
     render(<BeanManager client={makeClient({ getActive: () => Promise.resolve({ data: beans }) })} now={NOW} />);
 
@@ -177,6 +178,10 @@ describe('BeanManager', () => {
     expect(
       within(screen.getByRole('article', { name: 'New bag' })).getByRole('link', { name: 'Brew this' })
     ).toHaveAttribute('href', '/brew?beanId=b3');
+    expect(screen.getByText(/Ethiopia • Pre-ground • 250g/)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('article', { name: 'New bag' })).queryByText(/Fresh|Aged/)
+    ).not.toBeInTheDocument();
   });
 
   it('adds a bean through the dialog', async () => {
@@ -419,6 +424,22 @@ describe('scanning a bag', () => {
         expect.objectContaining({ barcode: BARCODE, remainingGrams: 250, purchaseDate: '2026-06-15' })
       )
     );
+  });
+
+  it('ticks ground coffee, which can be corrected', async () => {
+    const create = vi.fn(() => Promise.resolve({ data: makeBean() }));
+    const { user } = await scan(
+      makeClient({ create }),
+      vi.fn(async () => ({ name: 'Presidentti', origin: 'Blend', preGround: true }))
+    );
+    const tick = await screen.findByLabelText(/Pre-ground coffee/);
+    expect(tick).toBeChecked();
+    await user.click(tick);
+    expect(tick).not.toBeChecked();
+    await user.click(tick);
+    await user.type(screen.getByLabelText('Roast date'), '2026-06-10');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ preGround: true })));
   });
 
   it('fills in another bag from the last one', async () => {

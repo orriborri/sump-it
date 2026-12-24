@@ -278,6 +278,96 @@ async fn history_rows_are_named_and_filter_by_bean_and_brew_date() {
 
 #[tokio::test]
 #[ignore = "requires a live Postgres (DATABASE_URL); run with --ignored"]
+async fn pre_ground_coffee_is_brewed_without_a_grinder() {
+    let Some(pool) = setup_pool().await else {
+        return;
+    };
+    let grinder = create_grinder(&pool).await;
+    let whole = create_bean(&pool, "Whole", None).await;
+    let (status, ground) = send(
+        &pool,
+        "POST",
+        "/beans",
+        json!({"name": "Ground", "origin": "Blend", "roastDate": "2024-01-01",
+               "purchaseDate": "2024-01-03", "remainingGrams": 100.0, "preGround": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{ground}");
+    assert_eq!(ground["preGround"], true);
+    let ground = ground["id"].as_str().unwrap().to_string();
+
+    let mut request = v60(&ground, &grinder);
+    request["grinderId"] = Value::Null;
+    request["grindSetting"] = Value::Null;
+    let brew = start(&pool, request.clone()).await;
+    assert!(brew["grinderId"].is_null() && brew["grindSetting"].is_null());
+    assert_eq!(remaining(&pool, &ground).await, 85.0);
+
+    // It is listed, searchable, repeatable and shown in the bag's own history.
+    let rows = get(&pool, "/sessions?q=Ground").await;
+    assert_eq!(rows["total"], 1);
+    assert!(rows["items"][0]["grinderName"].is_null());
+    let uri = format!("/sessions/{}/duplicate", brew["id"].as_str().unwrap());
+    let (status, body) = send(&pool, "POST", &uri, Value::Null).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let usage = get(&pool, &format!("/beans/{ground}/usage")).await;
+    assert_eq!(usage[0]["grinderUsed"], "Pre-ground");
+
+    // Whole beans need a grinder and a setting, and ground coffee takes neither.
+    request["beanId"] = json!(whole);
+    let mut half = v60(&whole, &grinder);
+    half["grindSetting"] = Value::Null;
+    for (bad, message) in [
+        (request, "Choose a grinder"),
+        (half, "Choose a grinder"),
+        (v60(&ground, &grinder), "already ground"),
+    ] {
+        let (status, body) = send(&pool, "POST", "/sessions", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body["error"].as_str().unwrap().contains(message), "{body}");
+    }
+
+    // Editing the bag can correct the mark.
+    let (status, body) = send(
+        &pool,
+        "PUT",
+        &format!("/beans/{ground}"),
+        json!({"name": "Ground", "origin": "Blend", "roastDate": "2024-01-01",
+               "purchaseDate": "2024-01-03", "preGround": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["preGround"], false);
+}
+
+#[tokio::test]
+#[ignore = "requires a live Postgres (DATABASE_URL); run with --ignored"]
+async fn a_bag_without_a_roast_date_is_kept_as_such() {
+    let Some(pool) = setup_pool().await else {
+        return;
+    };
+    let grinder = create_grinder(&pool).await;
+    create_bean(&pool, "Dated", None).await;
+    let (status, body) = send(
+        &pool,
+        "POST",
+        "/beans",
+        json!({"name": "Undated", "origin": "Blend", "purchaseDate": "2024-01-03"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(body["roastDate"].is_null());
+    start(&pool, v60(body["id"].as_str().unwrap(), &grinder)).await;
+
+    // Known roasts come first, and history lists the brew all the same.
+    let beans = get(&pool, "/beans").await;
+    assert_eq!(beans["items"][0]["name"], "Dated");
+    assert_eq!(beans["items"][1]["name"], "Undated");
+    assert!(get(&pool, "/sessions").await["items"][0]["roastDate"].is_null());
+}
+
+#[tokio::test]
+#[ignore = "requires a live Postgres (DATABASE_URL); run with --ignored"]
 async fn bags_of_the_same_coffee_share_a_barcode() {
     let Some(pool) = setup_pool().await else {
         return;

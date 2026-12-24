@@ -40,12 +40,14 @@ describe('lookupProduct', () => {
         origins: 'South America',
         product_quantity: 250,
         product_quantity_unit: 'g',
+        categories_tags: ['en:coffees', 'en:ground-coffees'],
       },
     });
     expect(await lookupProduct('8000070020580')).toEqual({
       name: 'Lavazza Qualita Oro',
       origin: 'South America',
       grams: 250,
+      preGround: true,
     });
     expect(fetch.mock.calls[0][0]).toContain('/product/8000070020580.json');
   });
@@ -57,14 +59,14 @@ describe('lookupProduct', () => {
 
   it('uses what there is in a partial entry', async () => {
     answer({ product: { brands: 'Lavazza', product_name: '', product_quantity: '250', product_quantity_unit: 'g' } });
-    expect(await lookupProduct('1')).toEqual({ name: 'Lavazza', origin: undefined, grams: 250 });
+    expect(await lookupProduct('1')).toEqual({ name: 'Lavazza', origin: undefined, grams: 250, preGround: false });
     answer({ product: { product_name: 'Filter', product_quantity: 330, product_quantity_unit: 'ml' } });
-    expect(await lookupProduct('1')).toEqual({ name: 'Filter', origin: undefined, grams: undefined });
+    expect(await lookupProduct('1')).toEqual({ name: 'Filter', origin: undefined, grams: undefined, preGround: false });
   });
 
   it('knows nothing about a missing product', async () => {
     answer({ status: 0 });
-    expect(await lookupProduct('1')).toEqual({ name: undefined, origin: undefined, grams: undefined });
+    expect(await lookupProduct('1')).toEqual({ name: undefined, origin: undefined, grams: undefined, preGround: false });
   });
 
   it('knows nothing while offline', async () => {
@@ -83,6 +85,9 @@ describe('bags with the same barcode', () => {
   it('opens the oldest roast and copies from the newest purchase', () => {
     expect(bagToOpen(bags, '96385074')?.id).toBe('old');
     expect(latestBag(bags, '96385074')?.id).toBe('new');
+    const undated = makeBean({ id: 'undated', barcode: '96385074', roastDate: null, purchaseDate: '2026-05-01' });
+    expect(bagToOpen([...bags, undated], '96385074')?.id).toBe('undated');
+    expect(bagToOpen([undated, ...bags], '96385074')?.id).toBe('undated');
     expect(bagToOpen(bags, '8000070020580')).toBeUndefined();
   });
 });

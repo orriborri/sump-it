@@ -128,9 +128,9 @@ async fn log_brew(
     let rules = recipe::rules_for(&method);
     let request = CreateBrewingSessionRequest {
         bean_id: bean,
-        grinder_id: grinder,
+        grinder_id: Some(grinder),
         brewing_method: method,
-        grind_setting: 20,
+        grind_setting: Some(20),
         water_temp_celsius: Some(rules.water_temp_celsius.min),
         brew_time_seconds: Some(rules.brew_time_seconds.min),
         coffee_grams,

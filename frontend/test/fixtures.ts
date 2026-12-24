@@ -41,6 +41,7 @@ export function makeBean(overrides: Partial<ActiveBean> = {}): ActiveBean {
     variety: null,
     processingMethod: null,
     barcode: null,
+    preGround: false,
     isActive: true,
     createdAt: '2026-06-02T00:00:00Z',
     updatedAt: '2026-06-02T00:00:00Z',

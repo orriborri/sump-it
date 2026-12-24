@@ -66,7 +66,7 @@ export function KitchenBoard({ client = coffeeBrewerClient.sessions }: KitchenBo
             />
             <Figure label="Water" value={`${brew.waterGrams} g`} />
             <Figure label="Coffee" value={`${brew.coffeeGrams} g`} />
-            <Figure label={`Grind, ${brew.grinderName}`} value={brew.grindSetting} />
+            {brew.grindSetting !== null && <Figure label={`Grind, ${brew.grinderName}`} value={brew.grindSetting} />}
           </Box>
         </>
       ) : (

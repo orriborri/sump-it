@@ -39,6 +39,14 @@ describe('KitchenBoard', () => {
     expect(screen.getByText('Ready for the next brew')).toBeInTheDocument();
   });
 
+  it('leaves the grind out for pre-ground coffee', async () => {
+    const list = vi.fn().mockResolvedValue(page([makeSession({ grinderId: null, grindSetting: null, grinderName: null })]));
+    render(<KitchenBoard client={{ list }} />);
+    await settle();
+    expect(screen.getByText('320 g')).toBeInTheDocument();
+    expect(screen.queryByText(/Grind/)).not.toBeInTheDocument();
+  });
+
   it('keeps the last known brew while offline', async () => {
     const list = vi.fn().mockResolvedValueOnce(page([makeSession()])).mockResolvedValueOnce({ error: 'offline' });
     list.mockResolvedValue({ data: undefined });

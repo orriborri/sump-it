@@ -74,6 +74,14 @@ describe('BeanSelector', () => {
     expect(screen.getByText('0 brews left')).toBeInTheDocument();
   });
 
+  it('does not guess freshness without a roast date', async () => {
+    const user = userEvent.setup();
+    setup({ beans: [makeBean({ roastDate: null })] }, { beanId: 'bean-1' });
+    expect(screen.queryByText(/Fresh|Aged/)).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText('Coffee Bean'));
+    expect(within(screen.getByRole('listbox')).getByText('Ethiopia • 250 g left')).toBeInTheDocument();
+  });
+
   it('shows no count for a bean that was never brewed', () => {
     setup({}, { beanId: 'bean-1' });
     expect(screen.queryByText(/brews? left/)).not.toBeInTheDocument();

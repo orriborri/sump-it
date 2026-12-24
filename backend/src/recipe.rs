@@ -198,9 +198,9 @@ pub fn rules_for(method: &BrewingMethod) -> MethodRules {
 #[derive(Debug, Clone)]
 pub struct BrewParams {
     pub bean_id: Uuid,
-    pub grinder_id: Uuid,
+    pub grinder_id: Option<Uuid>,
     pub brewing_method: BrewingMethod,
-    pub grind_setting: i32,
+    pub grind_setting: Option<i32>,
     pub coffee_grams: f32,
     pub water_grams: f32,
     pub water_temp_celsius: Option<i32>,
@@ -313,7 +313,7 @@ pub fn validate_result(
 }
 
 /// Validates `params` against the recipe rules for its method and the grinder's
-/// setting range.
+/// setting range. Pass no grinder for coffee that was bought ground.
 ///
 /// On success returns [`ValidatedBrewParams`], the only constructor for that
 /// type. On failure returns a precise [`ValidationErrorType`] naming the field,
@@ -324,19 +324,29 @@ pub fn validate_result(
 /// rating (the rating rule stays global: 1.0–10.0 in 0.5 steps).
 pub fn validate(
     params: BrewParams,
-    grinder: &Grinder,
+    grinder: Option<&Grinder>,
 ) -> Result<ValidatedBrewParams, ValidationErrorType> {
     let method_name = params.brewing_method.to_string();
     let rules = rules_for(&params.brewing_method);
 
-    // Grind setting must fall within THIS grinder's physical range.
-    if !grinder.is_valid_setting(params.grind_setting) {
-        return Err(ValidationErrorType::GrindSettingOutOfRange {
-            setting: params.grind_setting,
-            min: grinder.min_setting,
-            max: grinder.max_setting,
-            grinder: grinder.full_name(),
-        });
+    // Grind setting must fall within THIS grinder's physical range. Coffee
+    // that was bought ground has neither.
+    match (grinder, params.grind_setting) {
+        (None, None) => {}
+        (Some(grinder), Some(setting)) if grinder.is_valid_setting(setting) => {}
+        (Some(grinder), Some(setting)) => {
+            return Err(ValidationErrorType::GrindSettingOutOfRange {
+                setting,
+                min: grinder.min_setting,
+                max: grinder.max_setting,
+                grinder: grinder.full_name(),
+            });
+        }
+        _ => {
+            return Err(ValidationErrorType::Validation(
+                "Choose a grinder and a grind setting".to_string(),
+            ));
+        }
     }
 
     // Coffee dose.
@@ -434,9 +444,9 @@ mod tests {
         let rules = rules_for(&method);
         BrewParams {
             bean_id: Uuid::new_v4(),
-            grinder_id: Uuid::new_v4(),
+            grinder_id: Some(Uuid::new_v4()),
             brewing_method: method,
-            grind_setting: 20,
+            grind_setting: Some(20),
             coffee_grams: coffee,
             water_grams: water,
             // Midpoints of the method's optional ranges keep them in-band.
@@ -484,7 +494,7 @@ mod tests {
         for method in all_methods() {
             let (coffee, water) = in_band_amounts(&method);
             let params = valid_params(method.clone(), coffee, water);
-            let result = validate(params, &g);
+            let result = validate(params, Some(&g));
             assert!(result.is_ok(), "expected {:?} recipe to validate", method);
             let validated = result.unwrap();
             assert_eq!(validated.brewing_method(), &method);
@@ -499,11 +509,15 @@ mod tests {
         // These are the three the old global rules made impossible to log.
         let g = grinder(0, 40);
         // Espresso ~1:2.
-        assert!(validate(valid_params(BrewingMethod::Espresso, 18.0, 36.0), &g).is_ok());
+        assert!(validate(valid_params(BrewingMethod::Espresso, 18.0, 36.0), Some(&g)).is_ok());
         // Moka ~1:8.
-        assert!(validate(valid_params(BrewingMethod::Moka, 18.0, 144.0), &g).is_ok());
+        assert!(validate(valid_params(BrewingMethod::Moka, 18.0, 144.0), Some(&g)).is_ok());
         // Cold brew ~1:8 with a large batch.
-        assert!(validate(valid_params(BrewingMethod::ColdBrew, 100.0, 800.0), &g).is_ok());
+        assert!(validate(
+            valid_params(BrewingMethod::ColdBrew, 100.0, 800.0),
+            Some(&g)
+        )
+        .is_ok());
     }
 
     // Picks a coffee dose for which both the lower and upper ratio bounds map
@@ -539,18 +553,24 @@ mod tests {
 
             // The in-band waters must also sit inside the water-amount range for
             // this assertion to isolate the ratio check; all chosen doses do.
-            let low_ok = validate(valid_params(method.clone(), coffee, water_low_ok), &g);
+            let low_ok = validate(valid_params(method.clone(), coffee, water_low_ok), Some(&g));
             assert!(
                 low_ok.is_ok(),
                 "{method:?}: ratio just above min should pass"
             );
-            let high_ok = validate(valid_params(method.clone(), coffee, water_high_ok), &g);
+            let high_ok = validate(
+                valid_params(method.clone(), coffee, water_high_ok),
+                Some(&g),
+            );
             assert!(
                 high_ok.is_ok(),
                 "{method:?}: ratio just below max should pass"
             );
 
-            let below = validate(valid_params(method.clone(), coffee, water_low_bad), &g);
+            let below = validate(
+                valid_params(method.clone(), coffee, water_low_bad),
+                Some(&g),
+            );
             assert!(
                 matches!(
                     below,
@@ -559,7 +579,10 @@ mod tests {
                 "{method:?}: ratio below min should fail with ratio error, got {below:?}"
             );
 
-            let above = validate(valid_params(method.clone(), coffee, water_high_bad), &g);
+            let above = validate(
+                valid_params(method.clone(), coffee, water_high_bad),
+                Some(&g),
+            );
             assert!(
                 matches!(
                     above,
@@ -594,12 +617,12 @@ mod tests {
             let max_coffee = rules.coffee_grams.max;
             let min_ok = validate(
                 valid_params(method.clone(), min_coffee, min_coffee * mid_ratio),
-                &g,
+                Some(&g),
             );
             assert!(min_ok.is_ok(), "{method:?}: min coffee dose should pass");
             let max_ok = validate(
                 valid_params(method.clone(), max_coffee, max_coffee * mid_ratio),
-                &g,
+                Some(&g),
             );
             assert!(max_ok.is_ok(), "{method:?}: max coffee dose should pass");
 
@@ -610,7 +633,7 @@ mod tests {
                     min_coffee - 0.1,
                     (min_coffee - 0.1) * mid_ratio,
                 ),
-                &g,
+                Some(&g),
             );
             assert!(
                 matches!(
@@ -625,7 +648,7 @@ mod tests {
                     max_coffee + 0.1,
                     (max_coffee + 0.1) * mid_ratio,
                 ),
-                &g,
+                Some(&g),
             );
             assert!(
                 matches!(
@@ -649,7 +672,7 @@ mod tests {
                 water_grams: 179.0,
                 ..valid_params(BrewingMethod::FrenchPress, 15.0, 179.0)
             },
-            &g,
+            Some(&g),
         );
         assert!(matches!(
             under,
@@ -663,7 +686,7 @@ mod tests {
                 water_grams: 1081.0,
                 ..valid_params(BrewingMethod::V60, 60.0, 1081.0)
             },
-            &g,
+            Some(&g),
         );
         assert!(matches!(
             over,
@@ -684,7 +707,7 @@ mod tests {
                 ..valid_params(method.clone(), coffee, water)
             };
             assert!(
-                validate(at_min, &g).is_ok(),
+                validate(at_min, Some(&g)).is_ok(),
                 "{:?}: min temp should pass",
                 method
             );
@@ -693,7 +716,7 @@ mod tests {
                 ..valid_params(method.clone(), coffee, water)
             };
             assert!(
-                validate(at_max, &g).is_ok(),
+                validate(at_max, Some(&g)).is_ok(),
                 "{:?}: max temp should pass",
                 method
             );
@@ -704,7 +727,7 @@ mod tests {
                 ..valid_params(method.clone(), coffee, water)
             };
             assert!(matches!(
-                validate(too_cold, &g),
+                validate(too_cold, Some(&g)),
                 Err(ValidationErrorType::MethodWaterTemperatureInvalid { .. })
             ));
             let too_hot = BrewParams {
@@ -712,7 +735,7 @@ mod tests {
                 ..valid_params(method.clone(), coffee, water)
             };
             assert!(matches!(
-                validate(too_hot, &g),
+                validate(too_hot, Some(&g)),
                 Err(ValidationErrorType::MethodWaterTemperatureInvalid { .. })
             ));
 
@@ -722,7 +745,7 @@ mod tests {
                 ..valid_params(method.clone(), coffee, water)
             };
             assert!(
-                validate(no_temp, &g).is_ok(),
+                validate(no_temp, Some(&g)).is_ok(),
                 "{:?}: absent temp should pass",
                 method
             );
@@ -741,7 +764,7 @@ mod tests {
                 ..valid_params(method.clone(), coffee, water)
             };
             assert!(
-                validate(at_min, &g).is_ok(),
+                validate(at_min, Some(&g)).is_ok(),
                 "{:?}: min time should pass",
                 method
             );
@@ -750,7 +773,7 @@ mod tests {
                 ..valid_params(method.clone(), coffee, water)
             };
             assert!(
-                validate(at_max, &g).is_ok(),
+                validate(at_max, Some(&g)).is_ok(),
                 "{:?}: max time should pass",
                 method
             );
@@ -760,7 +783,7 @@ mod tests {
                 ..valid_params(method.clone(), coffee, water)
             };
             assert!(matches!(
-                validate(too_short, &g),
+                validate(too_short, Some(&g)),
                 Err(ValidationErrorType::MethodBrewTimeInvalid { .. })
             ));
             let too_long = BrewParams {
@@ -768,7 +791,7 @@ mod tests {
                 ..valid_params(method.clone(), coffee, water)
             };
             assert!(matches!(
-                validate(too_long, &g),
+                validate(too_long, Some(&g)),
                 Err(ValidationErrorType::MethodBrewTimeInvalid { .. })
             ));
 
@@ -777,11 +800,25 @@ mod tests {
                 ..valid_params(method.clone(), coffee, water)
             };
             assert!(
-                validate(no_time, &g).is_ok(),
+                validate(no_time, Some(&g)).is_ok(),
                 "{:?}: absent time should pass",
                 method
             );
         }
+    }
+
+    #[test]
+    fn a_grinder_and_its_setting_come_together_or_not_at_all() {
+        let g = grinder(0, 40);
+        let ground = BrewParams {
+            grinder_id: None,
+            grind_setting: None,
+            ..valid_params(BrewingMethod::V60, 20.0, 320.0)
+        };
+        assert!(validate(ground.clone(), None).is_ok());
+        assert!(validate(ground, Some(&g)).is_err());
+        let whole = valid_params(BrewingMethod::V60, 20.0, 320.0);
+        assert!(validate(whole, None).is_err());
     }
 
     #[test]
@@ -792,11 +829,11 @@ mod tests {
         // In range (inclusive boundaries) passes.
         for setting in [5, 18, 30] {
             let params = BrewParams {
-                grind_setting: setting,
+                grind_setting: Some(setting),
                 ..valid_params(BrewingMethod::V60, coffee, water)
             };
             assert!(
-                validate(params, &g).is_ok(),
+                validate(params, Some(&g)).is_ok(),
                 "setting {} should pass",
                 setting
             );
@@ -805,10 +842,10 @@ mod tests {
         // Below min and above max fail with the grinder error naming the range.
         let below = validate(
             BrewParams {
-                grind_setting: 4,
+                grind_setting: Some(4),
                 ..valid_params(BrewingMethod::V60, coffee, water)
             },
-            &g,
+            Some(&g),
         );
         // Error is the grind-setting variant and its message names the field,
         // the offending value, and the grinder's range.
@@ -827,10 +864,10 @@ mod tests {
         );
         let above = validate(
             BrewParams {
-                grind_setting: 31,
+                grind_setting: Some(31),
                 ..valid_params(BrewingMethod::V60, coffee, water)
             },
-            &g,
+            Some(&g),
         );
         assert!(matches!(
             above,
@@ -848,14 +885,14 @@ mod tests {
             rating: None,
             ..valid_params(BrewingMethod::V60, coffee, water)
         };
-        assert!(validate(none, &g).is_ok());
+        assert!(validate(none, Some(&g)).is_ok());
 
         // Valid rating passes.
         let ok = BrewParams {
             rating: Some(7.5),
             ..valid_params(BrewingMethod::V60, coffee, water)
         };
-        assert!(validate(ok, &g).is_ok());
+        assert!(validate(ok, Some(&g)).is_ok());
 
         // Out-of-step rating is rejected by the global rating rule.
         let bad = BrewParams {
@@ -863,7 +900,7 @@ mod tests {
             ..valid_params(BrewingMethod::V60, coffee, water)
         };
         assert!(matches!(
-            validate(bad, &g),
+            validate(bad, Some(&g)),
             Err(ValidationErrorType::InvalidQualityRating { .. })
         ));
     }
@@ -874,7 +911,7 @@ mod tests {
         let params = valid_params(BrewingMethod::Espresso, 18.0, 36.0);
         let bean_id = params.bean_id;
         let grinder_id = params.grinder_id;
-        let validated = validate(params, &g).unwrap();
+        let validated = validate(params, Some(&g)).unwrap();
 
         // Accessors expose the validated data.
         assert_eq!(validated.params().coffee_grams, 18.0);

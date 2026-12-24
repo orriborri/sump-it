@@ -105,6 +105,7 @@ export function BrewingParameters({
   selectedGrinder,
   lastBrew,
 }: BrewingParametersProps) {
+  const { grindSetting: grind } = formData;
   const ratio = liveCoffeeRatio(formData.coffeeGrams, formData.waterGrams);
   // Spoken when a field is left, not on every keystroke.
   const [spokenRatio, setSpokenRatio] = useState('');
@@ -179,22 +180,24 @@ export function BrewingParameters({
         </Stack>
       </Box>
 
-      <StepperField
-        id="grind-input"
-        label="Grind setting"
-        value={formData.grindSetting}
-        helperText={[
-          last('grindSetting'),
-          selectedGrinder &&
-            `${selectedGrinder.brand} ${selectedGrinder.model} goes from ${selectedGrinder.minSetting} to ${selectedGrinder.maxSetting}`,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-        onChange={(grindSetting) => updateFormData({ grindSetting })}
-        // Clamped on leaving the field: clamping while typing blocks "12" on a
-        // grinder that starts at 5.
-        onBlur={() => updateFormData({ grindSetting: clampGrindSetting(formData.grindSetting, selectedGrinder) })}
-      />
+      {grind !== null && (
+        <StepperField
+          id="grind-input"
+          label="Grind setting"
+          value={grind}
+          helperText={[
+            last('grindSetting'),
+            selectedGrinder &&
+              `${selectedGrinder.brand} ${selectedGrinder.model} goes from ${selectedGrinder.minSetting} to ${selectedGrinder.maxSetting}`,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+          onChange={(grindSetting) => updateFormData({ grindSetting })}
+          // Clamped on leaving the field: clamping while typing blocks "12" on a
+          // grinder that starts at 5.
+          onBlur={() => updateFormData({ grindSetting: clampGrindSetting(grind, selectedGrinder) })}
+        />
+      )}
 
       <Box>
         <TextField

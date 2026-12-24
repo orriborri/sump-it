@@ -77,7 +77,8 @@ interface BeanListItemProps {
 
 /** A bean with what is left, how it was last brewed, and a way to brew it. */
 const BeanListItem: React.FC<BeanListItemProps> = ({ bean, now, onEdit, onViewUsage, onDelete }) => {
-  const fresh = isFresh(bean.roastDate, now());
+  // Unknown without a roast date, and then not guessed at.
+  const fresh = bean.roastDate !== null && isFresh(bean.roastDate, now());
   return (
     <ListItem disableGutters>
       <Paper component="article" aria-label={bean.name} sx={{ p: 2, width: '100%' }}>
@@ -85,10 +86,10 @@ const BeanListItem: React.FC<BeanListItemProps> = ({ bean, now, onEdit, onViewUs
           <Typography variant="h6" component="h2">
             {bean.name}
           </Typography>
-          <Chip size="small" label={fresh ? 'Fresh' : 'Aged'} color={fresh ? 'success' : 'default'} />
+          {bean.roastDate !== null && <Chip size="small" label={fresh ? 'Fresh' : 'Aged'} color={fresh ? 'success' : 'default'} />}
         </Stack>
         <Typography variant="body2" color="text.secondary">
-          {[bean.origin, formatRemaining(bean.remainingGrams), brewsLeftLabel(bean)].filter(Boolean).join(' • ')}
+          {[bean.origin, bean.preGround && 'Pre-ground', formatRemaining(bean.remainingGrams), brewsLeftLabel(bean)].filter(Boolean).join(' • ')}
         </Typography>
         {bean.lastBrew && (
           <Typography variant="body2" sx={{ mt: 1 }}>
@@ -196,7 +197,7 @@ interface BeanEditorDialogProps {
   /** Whether successful creates should leave the dialog open. */
   addMany: boolean;
   /** Updates a single form field. */
-  updateField: (field: keyof BeanFormState, value: string) => void;
+  updateField: <K extends keyof BeanFormState>(field: K, value: BeanFormState[K]) => void;
   /** Toggles continuous bean entry. */
   onAddManyChange: (checked: boolean) => void;
   /** Closes the dialog without saving. */
@@ -246,6 +247,7 @@ const BeanEditorDialog: React.FC<BeanEditorDialogProps> = ({
         />
         <TextField
           label="Roast date"
+          helperText="Leave empty if the bag only shows a best-before date."
           type="date"
           InputLabelProps={{ shrink: true }}
           value={form.roastDate}
@@ -262,6 +264,12 @@ const BeanEditorDialog: React.FC<BeanEditorDialogProps> = ({
           label="Remaining grams"
           value={form.remainingGrams}
           onChange={e => updateField('remainingGrams', e.target.value)}
+        />
+        <FormControlLabel
+          control={
+            <Checkbox checked={form.preGround} onChange={e => updateField('preGround', e.target.checked)} />
+          }
+          label="Pre-ground coffee (no grinder needed)"
         />
         <TextField
           label="Variety"
@@ -409,7 +417,7 @@ export function BeanManager({
     setForm(formFromScan(barcode, known, product, now()));
     setScanNote(
       latestBag(known, barcode)
-        ? 'Filled in from your last bag. Add the roast date.'
+        ? 'Filled in from your last bag. Check the weight, and add the roast date if it is on the bag.'
         : product.name
           ? 'Filled in from Open Food Facts. Check it and add what is missing.'
           : 'This coffee is new here. Fill it in once, and the next bag is filled in for you.'
@@ -444,7 +452,7 @@ export function BeanManager({
   };
 
   /** Update one field in the bean editor. */
-  const updateField = (field: keyof BeanFormState, value: string) => {
+  const updateField = <K extends keyof BeanFormState>(field: K, value: BeanFormState[K]) => {
     setForm(prev => ({ ...prev, [field]: value }));
   };
 

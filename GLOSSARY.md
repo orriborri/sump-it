@@ -4,12 +4,12 @@
 
 ### Coffee Bean
 - **Definition**: A coffee bean with inventory tracking
-- **Attributes**: name, origin, roast date, purchase date, remaining grams, variety, processing method, barcode
+- **Attributes**: name, origin, roast date, purchase date, remaining grams, variety, processing method, barcode, pre-ground
 - **Business Rules**: 
   - Remaining grams cannot be negative
   - Each bean is one bag; bags of the same coffee share a barcode (EAN/UPC)
   - Roast date must be before purchase date
-  - Beans are considered "fresh" within 30 days of roast
+  - Beans are considered "fresh" within 30 days of roast; without a roast date, freshness is unknown
 
 ### Grinder
 - **Definition**: Coffee grinding equipment with setting ranges
@@ -27,6 +27,7 @@
   - Rating must be in 0.5 increments from 1.0-10.0
   - Coffee dose, water weight, temperature, and brew time must fall within the selected method's accepted ranges
   - Grind setting must be within grinder's range
+  - Pre-ground coffee is brewed without a grinder or a grind setting; whole beans need both
 
 ### Brew in progress
 - **Definition**: A brewing session that has been started but whose result is not recorded yet

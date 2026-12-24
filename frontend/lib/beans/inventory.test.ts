@@ -28,6 +28,7 @@ function makeBean(overrides: Partial<CoffeeBean> = {}): CoffeeBean {
     variety: 'Heirloom',
     processingMethod: 'Washed',
     barcode: BARCODE,
+    preGround: false,
     isActive: true,
     createdAt: '2026-06-02T00:00:00Z',
     updatedAt: '2026-06-02T00:00:00Z',
@@ -45,6 +46,7 @@ function validForm(overrides: Partial<BeanFormState> = {}): BeanFormState {
     variety: 'Heirloom',
     processingMethod: 'Washed',
     barcode: BARCODE,
+    preGround: false,
     ...overrides,
   };
 }
@@ -60,6 +62,7 @@ describe('emptyBeanForm', () => {
       variety: '',
       processingMethod: '',
       barcode: '',
+      preGround: false,
     });
   });
 });
@@ -75,6 +78,7 @@ describe('beanToForm', () => {
       variety: 'Heirloom',
       processingMethod: 'Washed',
       barcode: BARCODE,
+      preGround: false,
     });
   });
 
@@ -135,10 +139,10 @@ describe('validateBeanForm', () => {
     expect(validateBeanForm(validForm({ origin: '' }), TODAY)).toBe('Origin is required');
   });
 
-  it('requires a roast date', () => {
-    expect(validateBeanForm(validForm({ roastDate: '' }), TODAY)).toBe(
-      'Roast date is required'
-    );
+  it('allows an unknown roast date', () => {
+    expect(validateBeanForm(validForm({ roastDate: '' }), TODAY)).toBeNull();
+    expect(formToRequest(validForm({ roastDate: '' })).roastDate).toBeNull();
+    expect(beanToForm(makeBean({ roastDate: null })).roastDate).toBe('');
   });
 
   it('requires a purchase date', () => {
@@ -183,6 +187,7 @@ describe('formToRequest', () => {
       variety: 'Heirloom',
       processingMethod: 'Washed',
       barcode: BARCODE,
+      preGround: false,
     });
   });
 
@@ -234,6 +239,7 @@ describe('formFromScan', () => {
       variety: '',
       processingMethod: '',
       barcode: BARCODE,
+      preGround: false,
     });
   });
 
@@ -250,6 +256,11 @@ describe('formFromScan', () => {
       remainingGrams: '250',
       variety: '',
     });
+  });
+
+  it('knows ground coffee from the catalogue, unless the last bag says otherwise', () => {
+    expect(formFromScan(BARCODE, [], { preGround: true }, TODAY).preGround).toBe(true);
+    expect(formFromScan(BARCODE, [makeBean()], { preGround: true }, TODAY).preGround).toBe(false);
   });
 
   it('leaves the details open when nothing is known', () => {

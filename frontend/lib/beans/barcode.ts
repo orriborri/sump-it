@@ -24,6 +24,7 @@ export interface Product {
   name?: string;
   origin?: string;
   grams?: number;
+  preGround?: boolean;
 }
 
 const LIMIT = 100;
@@ -38,7 +39,7 @@ function text(value: unknown): string | undefined {
  * unreachable catalogue both mean the details are typed by hand.
  */
 export async function lookupProduct(barcode: string): Promise<Product> {
-  const fields = 'product_name,brands,origins,product_quantity,product_quantity_unit';
+  const fields = 'product_name,brands,origins,product_quantity,product_quantity_unit,categories_tags';
   try {
     const response = await fetch(`https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=${fields}`, {
       signal: AbortSignal.timeout(8000),
@@ -50,6 +51,7 @@ export async function lookupProduct(barcode: string): Promise<Product> {
     return {
       name: text(name && brand && !name.toLowerCase().includes(brand.toLowerCase()) ? `${brand} ${name}` : name ?? brand),
       origin: text(product.origins),
+      preGround: Array.isArray(product.categories_tags) && product.categories_tags.includes('en:ground-coffees'),
       grams: grams > 0 && product.product_quantity_unit === 'g' ? grams : undefined,
     };
   } catch {
@@ -57,11 +59,11 @@ export async function lookupProduct(barcode: string): Promise<Product> {
   }
 }
 
-/** The open bag to brew from: the oldest roast with this barcode. */
-export function bagToOpen<T extends Pick<CoffeeBean, 'barcode' | 'roastDate'>>(beans: T[], barcode: string): T | undefined {
+/** The open bag to brew from: the oldest with this barcode, by roast or else purchase date. */
+export function bagToOpen<T extends Pick<CoffeeBean, 'barcode' | 'roastDate' | 'purchaseDate'>>(beans: T[], barcode: string): T | undefined {
   return beans
     .filter((bean) => bean.barcode === barcode)
-    .sort((a, b) => a.roastDate.localeCompare(b.roastDate))[0];
+    .sort((a, b) => (a.roastDate ?? a.purchaseDate).localeCompare(b.roastDate ?? b.purchaseDate))[0];
 }
 
 /** The most recently bought bag with this barcode. */

@@ -92,12 +92,13 @@ fn bean_request(name: &str, remaining: Option<f32>) -> CreateCoffeeBeanRequest {
     CreateCoffeeBeanRequest {
         name: name.to_string(),
         origin: "Ethiopia".to_string(),
-        roast_date: today - Duration::days(5),
+        roast_date: Some(today - Duration::days(5)),
         purchase_date: today - Duration::days(3),
         remaining_grams: remaining,
         variety: Some("Heirloom".to_string()),
         processing_method: Some("Washed".to_string()),
         barcode: None,
+        pre_ground: false,
     }
 }
 
@@ -396,24 +397,31 @@ async fn purchase_before_roast_is_allowed_at_db_level_but_future_dates_still_rej
     // (1) The DB now accepts purchase-before-roast through the real service.
     let mut request = bean_request("Roasted To Order", Some(250.0));
     request.origin = "Colombia".to_string();
-    request.roast_date = roast;
+    request.roast_date = Some(roast);
     request.purchase_date = purchase;
 
     let created = service
         .create_bean(request)
         .await
         .expect("purchase-before-roast must be accepted now that the CHECK is dropped");
-    assert_eq!(created.roast_date, roast);
+    assert_eq!(created.roast_date, Some(roast));
     assert_eq!(created.purchase_date, purchase);
     assert!(
-        created.purchase_date < created.roast_date,
+        created.purchase_date < roast,
         "purchase precedes roast was persisted"
     );
 
     // (2) Application validation agrees: purchase-before-roast (both in the
     // past) is accepted; the cross-field ordering is not an application rule.
     assert!(
-        validate_bean_fields("Roasted To Order", "Colombia", roast, purchase, Some(250.0)).is_ok(),
+        validate_bean_fields(
+            "Roasted To Order",
+            "Colombia",
+            Some(roast),
+            purchase,
+            Some(250.0)
+        )
+        .is_ok(),
         "app validation must accept purchase-before-roast when both dates are in the past"
     );
 
@@ -424,7 +432,7 @@ async fn purchase_before_roast_is_allowed_at_db_level_but_future_dates_still_rej
             validate_bean_fields(
                 "Roasted To Order",
                 "Colombia",
-                future_roast,
+                Some(future_roast),
                 purchase,
                 Some(250.0)
             ),

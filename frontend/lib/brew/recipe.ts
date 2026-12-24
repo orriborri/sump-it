@@ -34,7 +34,8 @@ export interface BrewFormData {
   // Step 2: brewing parameters.
   coffeeGrams: number;
   waterGrams: number;
-  grindSetting: number;
+  /** `null` for coffee that was bought ground, which needs no grinder. */
+  grindSetting: number | null;
   waterTempCelsius?: number;
   brewTimeSeconds?: number;
   // Step 3: brew & rate.
@@ -46,6 +47,9 @@ export interface BrewFormData {
   suggestions?: string;
 }
 
+/** A starting point for a grinder that has not been used yet. */
+export const DEFAULT_GRIND = 20;
+
 /** The initial form used when the page first loads or after a reset. */
 export function emptyBrewForm(): BrewFormData {
   return {
@@ -54,7 +58,7 @@ export function emptyBrewForm(): BrewFormData {
     brewingMethod: '',
     coffeeGrams: 20,
     waterGrams: 320,
-    grindSetting: 20,
+    grindSetting: DEFAULT_GRIND,
   };
 }
 
@@ -145,7 +149,7 @@ export function formToSessionRequest(form: BrewFormData): CreateBrewingSessionRe
   }
   return {
     beanId: form.beanId,
-    grinderId: form.grinderId,
+    grinderId: form.grindSetting === null ? null : form.grinderId,
     brewingMethod: form.brewingMethod,
     grindSetting: form.grindSetting,
     waterTempCelsius: form.waterTempCelsius ?? null,
@@ -192,7 +196,7 @@ export type Recipe = Pick<
 export function recipeOf(session: BrewingSession): Recipe {
   return {
     beanId: session.beanId,
-    grinderId: session.grinderId,
+    grinderId: session.grinderId ?? '',
     brewingMethod: session.brewingMethod,
     coffeeGrams: session.coffeeGrams,
     waterGrams: session.waterGrams,
@@ -205,7 +209,7 @@ export function recipeOf(session: BrewingSession): Recipe {
 export function brewAgainHref(session: BrewingSession): string {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(recipeOf(session))) {
-    if (value !== undefined) {
+    if (value !== undefined && value !== null && value !== '') {
       query.set(key, String(value));
     }
   }
@@ -233,6 +237,14 @@ export function recipeFromQuery(search: string): Partial<Recipe> {
     }
   }
   return recipe;
+}
+
+/** Fit the grinder fields to the bag: ground coffee has neither, whole beans need both. */
+export function withGrindOf<T extends Recipe>(recipe: T, bean: Pick<ActiveBean, 'preGround'> | undefined): T {
+  if (bean?.preGround) {
+    return { ...recipe, grinderId: '', grindSetting: null };
+  }
+  return { ...recipe, grindSetting: recipe.grindSetting ?? DEFAULT_GRIND };
 }
 
 /** The newest of several brews, if there are any. */
@@ -268,11 +280,11 @@ export function grindFor(
   grinder: Grinder,
   method: BrewFormData['brewingMethod'],
   brews: BrewingSession[],
-  current: number
+  current: number | null
 ): number {
   const onGrinder = brews.filter((brew) => brew.grinderId === grinder.id);
   const last = newestBrew(onGrinder.filter((brew) => brew.brewingMethod === method)) ?? newestBrew(onGrinder);
-  return clampGrindSetting(last?.grindSetting ?? current, grinder);
+  return clampGrindSetting(last?.grindSetting ?? current ?? DEFAULT_GRIND, grinder);
 }
 
 /** A field that stops the brew from starting, and why. */
@@ -290,7 +302,7 @@ export function equipmentIssues(form: BrewFormData): BrewIssue[] {
   if (form.beanId === '') {
     issues.push({ fieldId: 'bean-select', label: 'Coffee bean' });
   }
-  if (form.grinderId === '') {
+  if (form.grindSetting !== null && form.grinderId === '') {
     issues.push({ fieldId: 'grinder-select', label: 'Grinder' });
   }
   if (form.brewingMethod === '') {
@@ -347,7 +359,7 @@ export function parameterIssues(
   check(
     'grind-input',
     'Grind setting',
-    form.grindSetting,
+    form.grindSetting ?? undefined,
     grinder && { min: grinder.minSetting, max: grinder.maxSetting },
     ''
   );
@@ -400,5 +412,5 @@ export function describeAmounts(recipe: Pick<Recipe, 'coffeeGrams' | 'waterGrams
   return `${recipe.coffeeGrams} g : ${recipe.waterGrams} g · ${liveCoffeeRatio(
     recipe.coffeeGrams,
     recipe.waterGrams
-  )} · grind ${recipe.grindSetting}`;
+  )} · ${recipe.grindSetting === null ? 'pre-ground' : `grind ${recipe.grindSetting}`}`;
 }

@@ -69,6 +69,14 @@ describe('a history card', () => {
     expect(screen.queryByText(/brewed by|Taste/)).not.toBeInTheDocument();
   });
 
+  it('says when the coffee was pre-ground, and draws no grind chart for it', async () => {
+    list.mockResolvedValue(page([makeSession({ grinderId: null, grindSetting: null, grinderName: null })]));
+    await open();
+    expect(screen.getByText('V60 · pre-ground')).toBeInTheDocument();
+    await press('Yirgacheffe');
+    await waitFor(() => expect(screen.queryByText(/Rate at least/)).not.toBeInTheDocument());
+  });
+
   it('sends an open brew back to the brew page', async () => {
     list.mockResolvedValue(page([makeSession({ inProgress: true })]));
     await open();

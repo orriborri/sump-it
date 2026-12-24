@@ -44,7 +44,7 @@ export function BrewSentence({ formData, updateFormData, beans, grinders }: Brew
       id={id}
       aria-label={label}
       type="number"
-      value={formData[key]}
+      value={formData[key] as number}
       style={{ ...blank, width: '4.5em' }}
       onChange={(e) => updateFormData({ [key]: parseNumber(e.target.value) })}
     />
@@ -63,20 +63,28 @@ export function BrewSentence({ formData, updateFormData, beans, grinders }: Brew
             {bean.name}
           </option>
         ))
-      )}{' '}
-      ground on the{' '}
-      {choice(
-        'grinder-select',
-        'Grinder',
-        formData.grinderId,
-        (grinderId) => updateFormData({ grinderId }),
-        grinders.map((grinder) => (
-          <option key={grinder.id} value={grinder.id}>
-            {grinder.brand} {grinder.model}
-          </option>
-        ))
-      )}{' '}
-      at {amount('grind-input', 'Grind setting', 'grindSetting')} with{' '}
+      )}
+      {formData.grindSetting === null ? (
+        ', already ground, '
+      ) : (
+        <>
+          {' '}
+          ground on the{' '}
+          {choice(
+            'grinder-select',
+            'Grinder',
+            formData.grinderId,
+            (grinderId) => updateFormData({ grinderId }),
+            grinders.map((grinder) => (
+              <option key={grinder.id} value={grinder.id}>
+                {grinder.brand} {grinder.model}
+              </option>
+            ))
+          )}{' '}
+          at {amount('grind-input', 'Grind setting', 'grindSetting')}{' '}
+        </>
+      )}
+      with{' '}
       {choice(
         'method-select',
         'Brewing method',
