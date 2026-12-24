@@ -227,7 +227,7 @@ const SessionCard: React.FC<SessionCardProps> = ({ session, household, onRate })
         {session.beanName}
       </Typography>
       <Typography variant="body2">
-        {methodLabel(session.brewingMethod)} · {session.grinderName}, grind {session.grindSetting}
+        {methodLabel(session.brewingMethod)} · {session.grinderName === null ? 'pre-ground' : `${session.grinderName}, grind ${session.grindSetting}`}
         {session.waterTempCelsius !== null && ` · ${session.waterTempCelsius} °C`}
         {session.brewTimeSeconds !== null && ` · ${formatBrewTime(session.brewTimeSeconds)}`}
       </Typography>

@@ -15,7 +15,7 @@ import { latestBag, normalizeBarcode, type Product } from './barcode';
 /** Number of days within which roasted beans are considered fresh. */
 export const FRESHNESS_WINDOW_DAYS = 30;
 
-/** Editable bean form state. All fields are strings so inputs stay controlled. */
+/** Editable bean form state. Typed fields are strings so inputs stay controlled. */
 export interface BeanFormState {
   name: string;
   origin: string;
@@ -25,6 +25,7 @@ export interface BeanFormState {
   variety: string;
   processingMethod: string;
   barcode: string;
+  preGround: boolean;
 }
 
 /** An empty form, used for the "add bean" flow. */
@@ -38,6 +39,7 @@ export function emptyBeanForm(): BeanFormState {
     variety: '',
     processingMethod: '',
     barcode: '',
+    preGround: false,
   };
 }
 
@@ -52,6 +54,7 @@ export function beanToForm(bean: CoffeeBean): BeanFormState {
     variety: bean.variety ?? '',
     processingMethod: bean.processingMethod ?? '',
     barcode: bean.barcode ?? '',
+    preGround: bean.preGround,
   };
 }
 
@@ -70,6 +73,7 @@ export function formFromScan(barcode: string, bags: CoffeeBean[], product: Produ
     variety: last?.variety ?? '',
     processingMethod: last?.processingMethod ?? '',
     barcode,
+    preGround: last?.preGround ?? product.preGround ?? false,
   };
 }
 
@@ -166,6 +170,7 @@ export function formToRequest(form: BeanFormState): CreateCoffeeBeanRequest {
     variety: variety === '' ? null : variety,
     processingMethod: processingMethod === '' ? null : processingMethod,
     barcode: normalizeBarcode(form.barcode),
+    preGround: form.preGround,
   };
 }
 

@@ -106,9 +106,9 @@ async fn insert_bean(pool: &PgPool, remaining: Option<f32>) -> Uuid {
 fn espresso_request(bean: Uuid, grinder: Uuid) -> CreateBrewingSessionRequest {
     CreateBrewingSessionRequest {
         bean_id: bean,
-        grinder_id: grinder,
+        grinder_id: Some(grinder),
         brewing_method: BrewingMethod::Espresso,
-        grind_setting: 12,
+        grind_setting: Some(12),
         water_temp_celsius: Some(93),
         brew_time_seconds: Some(30),
         coffee_grams: 18.0,

@@ -127,9 +127,9 @@ async fn retiring_grinder_preserves_session_and_bean_history() {
     let session = session_service
         .log_brew(CreateBrewingSessionRequest {
             bean_id,
-            grinder_id: grinder.id,
+            grinder_id: Some(grinder.id),
             brewing_method: BrewingMethod::Espresso,
-            grind_setting: 12,
+            grind_setting: Some(12),
             water_temp_celsius: Some(93),
             brew_time_seconds: Some(30),
             coffee_grams: 18.0,

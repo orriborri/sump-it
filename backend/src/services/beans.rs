@@ -55,7 +55,7 @@ impl<'a> BeanService<'a> {
             r#"
             SELECT 
                 id, name, origin, roast_date, purchase_date, 
-                remaining_grams, variety, processing_method, barcode, is_active,
+                remaining_grams, variety, processing_method, barcode, pre_ground, is_active,
                 created_at, updated_at
             FROM coffee_beans
             WHERE is_active = true
@@ -88,13 +88,13 @@ impl<'a> BeanService<'a> {
             r#"
             INSERT INTO coffee_beans (
                 id, name, origin, roast_date, purchase_date, 
-                remaining_grams, variety, processing_method, barcode, is_active,
+                remaining_grams, variety, processing_method, barcode, pre_ground, is_active,
                 created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             RETURNING 
                 id, name, origin, roast_date, purchase_date, 
-                remaining_grams, variety, processing_method, barcode, is_active,
+                remaining_grams, variety, processing_method, barcode, pre_ground, is_active,
                 created_at, updated_at
             "#,
         )
@@ -107,6 +107,7 @@ impl<'a> BeanService<'a> {
         .bind(request.variety)
         .bind(request.processing_method)
         .bind(request.barcode)
+        .bind(request.pre_ground)
         .bind(true) // is_active
         .bind(now)
         .bind(now)
@@ -124,7 +125,7 @@ impl<'a> BeanService<'a> {
             r#"
             SELECT 
                 id, name, origin, roast_date, purchase_date, 
-                remaining_grams, variety, processing_method, barcode, is_active,
+                remaining_grams, variety, processing_method, barcode, pre_ground, is_active,
                 created_at, updated_at
             FROM coffee_beans
             WHERE id = $1 AND is_active = true
@@ -162,11 +163,12 @@ impl<'a> BeanService<'a> {
                 variety = $7,
                 processing_method = $8,
                 barcode = $9,
-                updated_at = $10
+                pre_ground = $10,
+                updated_at = $11
             WHERE id = $1 AND is_active = true
             RETURNING 
                 id, name, origin, roast_date, purchase_date, 
-                remaining_grams, variety, processing_method, barcode, is_active,
+                remaining_grams, variety, processing_method, barcode, pre_ground, is_active,
                 created_at, updated_at
             "#,
         )
@@ -179,6 +181,7 @@ impl<'a> BeanService<'a> {
         .bind(request.variety)
         .bind(request.processing_method)
         .bind(request.barcode)
+        .bind(request.pre_ground)
         .bind(now)
         .fetch_optional(self.pool)
         .await
@@ -213,7 +216,7 @@ impl<'a> BeanService<'a> {
             r#"
             SELECT 
                 id, name, origin, roast_date, purchase_date, 
-                remaining_grams, variety, processing_method, barcode, is_active,
+                remaining_grams, variety, processing_method, barcode, pre_ground, is_active,
                 created_at, updated_at
             FROM coffee_beans
             WHERE is_active = true 
@@ -255,11 +258,11 @@ impl<'a> BeanService<'a> {
                 bs.created_at as brew_date,
                 bs.coffee_grams as grams_used,
                 bs.rating,
-                g.brand || ' ' || g.model as grinder_used,
+                COALESCE(g.brand || ' ' || g.model, 'Pre-ground') as grinder_used,
                 bs.brewing_method::text as brewing_method,
                 bs.tasting_notes
             FROM brewing_sessions bs
-            JOIN grinders g ON bs.grinder_id = g.id
+            LEFT JOIN grinders g ON bs.grinder_id = g.id
             WHERE bs.bean_id = $1
             ORDER BY bs.created_at DESC
             "#,
@@ -301,6 +304,7 @@ mod tests {
             variety: None,
             processing_method: None,
             barcode: None,
+            pre_ground: false,
         }
     }
 

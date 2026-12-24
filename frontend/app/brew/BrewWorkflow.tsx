@@ -31,6 +31,7 @@ import {
   recipeOf,
   toFriendlyError,
   UNREACHABLE_MESSAGE,
+  withGrindOf,
   type BrewFormData,
 } from '@/lib/brew/recipe';
 import { bagToOpen } from '@/lib/beans/barcode';
@@ -135,11 +136,13 @@ export function BrewWorkflow({ client = coffeeBrewerClient }: BrewWorkflowProps)
     setAsSentence(readStored(VIEW_KEY) === 'sentence');
     void load().then((loaded) => {
       const linked = recipeFromQuery(window.location.search);
-      setForm((current) => ({
-        ...current,
-        ...withKnownEquipment(linked, loaded.beans, loaded.grinders),
-        brewedBy: nextBrewer(names, loaded.recent[0]?.brewedBy),
-      }));
+      setForm((current) => {
+        const next = { ...current, ...withKnownEquipment(linked, loaded.beans, loaded.grinders) };
+        return {
+          ...withGrindOf(next, loaded.beans.find(({ id }) => id === next.beanId)),
+          brewedBy: nextBrewer(names, loaded.recent[0]?.brewedBy),
+        };
+      });
     });
   }, [load]);
 
@@ -148,7 +151,7 @@ export function BrewWorkflow({ client = coffeeBrewerClient }: BrewWorkflowProps)
   const limits = methods.find(({ method }) => method === form.brewingMethod);
   // Amounts only compare within the same method, and grind within a grinder.
   const lastBrew =
-    bean?.lastBrew?.brewingMethod === form.brewingMethod && bean.lastBrew.grinderId === form.grinderId
+    bean?.lastBrew?.brewingMethod === form.brewingMethod && (bean.lastBrew.grinderId ?? '') === form.grinderId
       ? recipeOf(bean.lastBrew)
       : undefined;
   const openBrew = recent.find(({ inProgress }) => inProgress);
@@ -165,7 +168,7 @@ export function BrewWorkflow({ client = coffeeBrewerClient }: BrewWorkflowProps)
     if (updates.beanId) {
       setUnknownBag(null);
     }
-    const next = { ...form, ...updates };
+    let next = { ...form, ...updates };
     const chosenBean = beans.find(({ id }) => id === next.beanId);
     const brews: BrewingSession[] = [
       ...recent,
@@ -184,6 +187,7 @@ export function BrewWorkflow({ client = coffeeBrewerClient }: BrewWorkflowProps)
         next.waterTempCelsius = undefined;
       }
     }
+    next = withGrindOf(next, chosenBean);
     const chosenGrinder = grinders.find(({ id }) => id === next.grinderId);
     if (chosenGrinder && (updates.grinderId || updates.brewingMethod)) {
       next.grindSetting = grindFor(chosenGrinder, next.brewingMethod, brews, next.grindSetting);

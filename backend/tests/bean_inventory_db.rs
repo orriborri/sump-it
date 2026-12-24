@@ -98,6 +98,7 @@ fn bean_request(name: &str, remaining: Option<f32>) -> CreateCoffeeBeanRequest {
         variety: Some("Heirloom".to_string()),
         processing_method: Some("Washed".to_string()),
         barcode: None,
+        pre_ground: false,
     }
 }
 

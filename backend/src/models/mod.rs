@@ -34,6 +34,8 @@ pub struct CoffeeBean {
     pub processing_method: Option<String>,
     /// EAN/UPC on the bag; bags of the same coffee share it.
     pub barcode: Option<String>,
+    /// Bought ground, so it is brewed without a grinder.
+    pub pre_ground: bool,
     pub is_active: bool,
 
     // Timestamps
@@ -121,6 +123,9 @@ pub struct CreateCoffeeBeanRequest {
     #[serde(default)]
     #[validate(custom(function = validate_barcode))]
     pub barcode: Option<String>,
+    /// Bought ground. Defaulted so clients that predate it still work.
+    #[serde(default)]
+    pub pre_ground: bool,
 }
 
 impl CreateCoffeeBeanRequest {
@@ -306,11 +311,12 @@ pub struct BrewingSession {
 
     // Equipment selection (from sump-it)
     pub bean_id: Uuid,
-    pub grinder_id: Uuid,
+    /// Absent, like `grind_setting`, for coffee that was bought ground.
+    pub grinder_id: Option<Uuid>,
     pub brewing_method: BrewingMethod,
 
     // Brewing parameters (from rustyCoffy)
-    pub grind_setting: i32,
+    pub grind_setting: Option<i32>,
     pub water_temp_celsius: Option<i32>,
     pub brew_time_seconds: Option<i32>,
     pub coffee_grams: f32,
@@ -395,14 +401,15 @@ impl BrewingSession {
 #[ts(export)]
 pub struct CreateBrewingSessionRequest {
     pub bean_id: Uuid,
-    pub grinder_id: Uuid,
+    /// Absent, like `grind_setting`, for coffee that was bought ground.
+    pub grinder_id: Option<Uuid>,
     pub brewing_method: BrewingMethod,
 
     // A grind setting is a physical dial position and is never negative,
     // regardless of method; the method-specific upper bound is the selected
     // grinder's `max_setting`, enforced in `recipe::validate`.
     #[validate(range(min = 0))]
-    pub grind_setting: i32,
+    pub grind_setting: Option<i32>,
 
     // No global range: Espresso wants ~90 °C while Cold Brew wants ~20 °C, so
     // the accepted temperature band is per method (recipe table).
@@ -461,7 +468,7 @@ pub struct SessionListItem {
     pub session: BrewingSession,
     pub bean_name: String,
     pub roast_date: NaiveDate,
-    pub grinder_name: String,
+    pub grinder_name: Option<String>,
 }
 
 /// A bean that can be brewed now, with the most recent brew made from it.
@@ -634,6 +641,7 @@ mod tests {
             variety: Some("Heirloom".to_string()),
             processing_method: Some("Washed".to_string()),
             barcode: None,
+            pre_ground: false,
             is_active: true,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -660,9 +668,9 @@ mod tests {
         BrewingSession {
             id: Uuid::new_v4(),
             bean_id: Uuid::new_v4(),
-            grinder_id: Uuid::new_v4(),
+            grinder_id: Some(Uuid::new_v4()),
             brewing_method: BrewingMethod::V60,
-            grind_setting: 20,
+            grind_setting: Some(20),
             water_temp_celsius: Some(93),
             brew_time_seconds: Some(180),
             coffee_grams: coffee,
@@ -751,6 +759,7 @@ mod tests {
             variety: Some("Heirloom".to_string()),
             processing_method: Some("Washed".to_string()),
             barcode: None,
+            pre_ground: false,
         };
 
         // A well-formed request validates.
@@ -935,9 +944,9 @@ mod tests {
     fn sample_create_request() -> CreateBrewingSessionRequest {
         CreateBrewingSessionRequest {
             bean_id: Uuid::new_v4(),
-            grinder_id: Uuid::new_v4(),
+            grinder_id: Some(Uuid::new_v4()),
             brewing_method: BrewingMethod::Espresso,
-            grind_setting: 12,
+            grind_setting: Some(12),
             water_temp_celsius: Some(93),
             brew_time_seconds: Some(30),
             coffee_grams: 18.0,
@@ -962,7 +971,7 @@ mod tests {
         assert_eq!(params.bean_id, request.bean_id);
         assert_eq!(params.grinder_id, request.grinder_id);
         assert_eq!(params.brewing_method, BrewingMethod::Espresso);
-        assert_eq!(params.grind_setting, 12);
+        assert_eq!(params.grind_setting, Some(12));
         assert_eq!(params.coffee_grams, 18.0);
         assert_eq!(params.water_grams, 36.0);
         assert_eq!(params.water_temp_celsius, Some(93));

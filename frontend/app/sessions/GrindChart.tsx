@@ -20,6 +20,10 @@ const PAD = 12;
 export function GrindChart({ sessions }: { sessions: SessionListItem[] }) {
   const [chosen, setChosen] = useState(0);
   const allSeries = grindSeries(sessions);
+  // Pre-ground coffee has no grind to compare.
+  if (sessions.length > 0 && sessions.every(({ grindSetting }) => grindSetting === null)) {
+    return null;
+  }
   const series = allSeries[chosen] ?? allSeries[0];
 
   if (!series || series.points.length < MIN_CHART_BREWS) {

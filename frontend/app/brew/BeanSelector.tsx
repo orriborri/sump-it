@@ -279,11 +279,17 @@ export function BeanSelector({
         />
 
         {/* Grinder Selection */}
-        <GrinderSelectColumn
-          grinders={grinders}
-          grinderId={formData.grinderId}
-          onChange={handleGrinderChange}
-        />
+        {selectedBean?.preGround ? (
+          <Grid2 size={{ xs: 12, md: 4 }}>
+            <Typography color="text.secondary">Pre-ground coffee, so no grinder is needed.</Typography>
+          </Grid2>
+        ) : (
+          <GrinderSelectColumn
+            grinders={grinders}
+            grinderId={formData.grinderId}
+            onChange={handleGrinderChange}
+          />
+        )}
 
         {/* Brewing Method Selection */}
         <MethodSelectColumn

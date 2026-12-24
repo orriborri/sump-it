@@ -189,13 +189,14 @@ describe('formatBrewedAt', () => {
 });
 
 describe('grindSeries', () => {
-  it('keeps grinders and methods apart, largest first, and skips unrated brews', () => {
+  it('keeps grinders and methods apart, largest first, and skips unrated or pre-ground brews', () => {
     const series = grindSeries([
       makeSession({ id: 'a', grinderName: 'Encore', rating: 9 }),
       makeSession({ id: 'b', rating: 7, grindSetting: 24 }),
       makeSession({ id: 'c', rating: 8.5, grindSetting: 22 }),
       makeSession({ id: 'd', rating: 6, grindSetting: 27 }),
       makeSession({ id: 'e', rating: null }),
+      makeSession({ id: 'f', rating: 10, grinderId: null, grindSetting: null, grinderName: null }),
     ]);
     expect(series.map(({ label, points }) => [label, points.length])).toEqual([
       ['Comandante C40, V60', 3],

@@ -243,10 +243,10 @@ export interface GrindSeries {
 }
 
 /** Group rated brews by grinder and method, largest group first. */
-export function grindSeries(sessions: (BrewingSession & { grinderName: string })[]): GrindSeries[] {
+export function grindSeries(sessions: (BrewingSession & { grinderName: string | null })[]): GrindSeries[] {
   const groups = new Map<string, GrindPoint[]>();
   for (const session of sessions) {
-    if (session.rating !== null) {
+    if (session.rating !== null && session.grindSetting !== null) {
       const label = `${session.grinderName}, ${methodLabel(session.brewingMethod)}`;
       const points = groups.get(label) ?? [];
       points.push({ id: session.id, grind: session.grindSetting, rating: session.rating });

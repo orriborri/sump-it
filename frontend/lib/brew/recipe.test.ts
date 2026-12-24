@@ -26,6 +26,7 @@ import {
   toFriendlyError,
   UNREACHABLE_MESSAGE,
   withCoffee,
+  withGrindOf,
   type BrewFormData,
 } from './recipe';
 
@@ -322,5 +323,31 @@ describe('changesSince', () => {
 describe('describeAmounts', () => {
   it('reads as one line', () => {
     expect(describeAmounts({ coffeeGrams: 15, waterGrams: 250, grindSetting: 24 })).toBe('15 g : 250 g · 1:16.7 · grind 24');
+  });
+});
+
+describe('pre-ground coffee', () => {
+  const ground = form({ beanId: 'b', brewingMethod: 'V60', grindSetting: null });
+
+  it('needs no grinder and sends none', () => {
+    expect(equipmentIssues(ground)).toEqual([]);
+    expect(parameterIssues(ground, makeMethods()[0])).toEqual([]);
+    expect(formToSessionRequest(ground)).toMatchObject({ grinderId: null, grindSetting: null });
+  });
+
+  it('is said in words, and carried by a brew again link', () => {
+    const session = makeSession({ grinderId: null, grindSetting: null, grinderName: null });
+    expect(describeAmounts(session)).toBe('20 g : 320 g · 1:16.0 · pre-ground');
+    expect(brewAgainHref(session)).not.toMatch(/grind/);
+    expect(recipeOf(session)).toMatchObject({ grinderId: '', grindSetting: null });
+  });
+
+  it('follows the bag', () => {
+    expect(withGrindOf(form({ grinderId: 'g' }), makeBean({ preGround: true }))).toMatchObject({
+      grinderId: '',
+      grindSetting: null,
+    });
+    expect(withGrindOf(ground, makeBean()).grindSetting).toBe(20);
+    expect(grindFor(makeGrinder({ id: 'new' }), 'V60', [], null)).toBe(20);
   });
 });

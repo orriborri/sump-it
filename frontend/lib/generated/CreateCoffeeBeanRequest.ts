@@ -7,4 +7,8 @@ export type CreateCoffeeBeanRequest = { name: string, origin: string, roastDate:
 /**
  * EAN/UPC on the bag. Defaulted so clients that predate it still work.
  */
-barcode: string | null, };
+barcode: string | null, 
+/**
+ * Bought ground. Defaulted so clients that predate it still work.
+ */
+preGround: boolean, };

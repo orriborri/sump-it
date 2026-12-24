@@ -8,4 +8,8 @@ export type ActiveBean = { lastBrew: BrewingSession | null, id: string, name: st
 /**
  * EAN/UPC on the bag; bags of the same coffee share it.
  */
-barcode: string | null, isActive: boolean, createdAt: string, updatedAt: string, };
+barcode: string | null, 
+/**
+ * Bought ground, so it is brewed without a grinder.
+ */
+preGround: boolean, isActive: boolean, createdAt: string, updatedAt: string, };

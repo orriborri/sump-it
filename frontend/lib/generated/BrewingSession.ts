@@ -4,7 +4,11 @@ import type { BrewingMethod } from "./BrewingMethod";
 /**
  * Brewing session - comprehensive tracking (from all three applications)
  */
-export type BrewingSession = { id: string, beanId: string, grinderId: string, brewingMethod: BrewingMethod, grindSetting: number, waterTempCelsius: number | null, brewTimeSeconds: number | null, coffeeGrams: number, waterGrams: number, rating: number | null, tastingNotes: string | null, feedback: string | null, suggestions: string | null, isTemplate: boolean, 
+export type BrewingSession = { id: string, beanId: string, 
+/**
+ * Absent, like `grind_setting`, for coffee that was bought ground.
+ */
+grinderId: string | null, brewingMethod: BrewingMethod, grindSetting: number | null, waterTempCelsius: number | null, brewTimeSeconds: number | null, coffeeGrams: number, waterGrams: number, rating: number | null, tastingNotes: string | null, feedback: string | null, suggestions: string | null, isTemplate: boolean, 
 /**
  * The brew has started but its result has not been recorded yet.
  */

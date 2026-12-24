@@ -207,3 +207,14 @@ coffee share a barcode. Scanning on the brew page chooses the oldest open bag.
 Scanning on the beans page fills in a new bag from the last one, or from Open
 Food Facts, which the browser asks directly. Reading uses the browser's own
 barcode detector; other browsers take the number typed.
+
+## 2026-12-24 — Brew pre-ground coffee
+
+**Source:** User request in a coding session.
+
+**Request:** Make coffee from pre-ground beans.
+
+**Clarifications and decisions:** Being pre-ground is a property of the bag. Its
+brews have no grinder and no grind setting; brews of whole beans need both, and
+the backend enforces it. Scanning marks ground coffee when Open Food Facts lists
+it as such. The grind chart leaves these brews out.

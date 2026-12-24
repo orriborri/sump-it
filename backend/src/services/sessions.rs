@@ -102,8 +102,8 @@ impl<'a> SessionService<'a> {
 
         // (2) Lock the bean row for the life of the transaction. A missing row
         // means the bean does not exist (or is inactive); roll back.
-        let remaining: Option<Option<f32>> = sqlx::query_scalar(
-            r#"SELECT remaining_grams FROM coffee_beans
+        let bean: Option<(Option<f32>, bool)> = sqlx::query_as(
+            r#"SELECT remaining_grams, pre_ground FROM coffee_beans
                WHERE id = $1 AND is_active = true
                FOR UPDATE"#,
         )
@@ -113,8 +113,8 @@ impl<'a> SessionService<'a> {
         .map_err(|e| db_error(e, "Failed to lock bean row"))?;
 
         // (3) Bean existence check.
-        let remaining = match remaining {
-            Some(value) => value,
+        let (remaining, pre_ground) = match bean {
+            Some(bean) => bean,
             None => {
                 // Explicit rollback; dropping `tx` would also roll back, but
                 // being explicit documents the intent.
@@ -127,6 +127,18 @@ impl<'a> SessionService<'a> {
         // column list as `get_grinder` to satisfy `Grinder`'s `FromRow` mapping.
         // The `is_active = true` filter ensures retired grinders (issue #165)
         // cannot back new brews.
+        // Coffee that was bought ground has no grinder to lock.
+        if pre_ground == grinder_id.is_some() {
+            let _ = tx.rollback().await;
+            let message = if pre_ground {
+                "This coffee is already ground, so it takes no grinder"
+            } else {
+                "Choose a grinder and a grind setting"
+            };
+            return Err(SaveError::Recipe(ValidationErrorType::Validation(
+                message.to_string(),
+            )));
+        }
         let grinder = sqlx::query_as::<_, Grinder>(
             r#"SELECT
                    id, brand, model, grinder_type,
@@ -141,18 +153,15 @@ impl<'a> SessionService<'a> {
         .await
         .map_err(|e| db_error(e, "Failed to lock grinder row"))?;
 
-        let grinder = match grinder {
-            Some(g) => g,
-            None => {
-                let _ = tx.rollback().await;
-                return Err(SaveError::GrinderNotFound);
-            }
-        };
+        if grinder_id.is_some() && grinder.is_none() {
+            let _ = tx.rollback().await;
+            return Err(SaveError::GrinderNotFound);
+        }
 
         // (5) Validate through the recipe module (per-method + grinder range)
         // using the LOCKED grinder row, then build the session and attach notes.
-        let validated =
-            recipe::validate(request.to_brew_params(), &grinder).map_err(SaveError::Recipe)?;
+        let validated = recipe::validate(request.to_brew_params(), grinder.as_ref())
+            .map_err(SaveError::Recipe)?;
         let coffee_required = validated.params().coffee_grams;
 
         // (6) Build the session and attach free-text notes/feedback/suggestions.

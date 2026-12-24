@@ -203,6 +203,56 @@ describe('starting from an earlier brew', () => {
   });
 });
 
+describe('pre-ground coffee', () => {
+  beforeEach(() => {
+    client.beans.getActive.mockResolvedValue({
+      data: [makeBean({ name: 'Ground', preGround: true }), makeBean({ id: 'bean-2', name: 'Whole' })],
+    });
+  });
+
+  it('is brewed without a grinder, even when none is set up', async () => {
+    client.grinders.list.mockResolvedValue(page([]));
+    await open();
+    await pick('Coffee Bean', 'Ground');
+    expect(screen.getByText(/no grinder is needed/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Grinder')).not.toBeInTheDocument();
+    await pick('Brewing Method', 'V60');
+    await press('Next');
+    expect(screen.getByText('✓ Ground · V60')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Grind setting')).not.toBeInTheDocument();
+    await press('Start brew');
+    expect(client.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({ grinderId: null, grindSetting: null })
+    );
+  });
+
+  it('asks for a grinder again when whole beans are chosen', async () => {
+    await open();
+    await pick('Coffee Bean', 'Ground');
+    await pick('Coffee Bean', 'Whole');
+    expect(screen.getByRole('button', { name: 'Grinder' })).toBeInTheDocument();
+    await pick('Grinder', 'Comandante C40');
+    await pick('Brewing Method', 'V60');
+    await press('Next');
+    expect(field('Grind setting')).toHaveValue(20);
+  });
+
+  it('compares with its last brew', async () => {
+    const brew = { ...lastBrew, grinderId: null, grindSetting: null };
+    client.beans.getActive.mockResolvedValue({ data: [makeBean({ preGround: true, lastBrew: brew })] });
+    await open(brewAgainHref(brew).replace('/brew', ''));
+    await press('Next');
+    expect(screen.getByText('Same as last time.')).toBeInTheDocument();
+  });
+
+  it('reads naturally as one sentence', async () => {
+    await open('?beanId=bean-1');
+    await press('Show as one sentence');
+    expect(screen.queryByLabelText('Grinder')).not.toBeInTheDocument();
+    expect(screen.getByText(/, already ground, with/)).toBeInTheDocument();
+  });
+});
+
 describe('scanning a bag', () => {
   const BARCODE = '8000070020580';
   const scan = async () => {

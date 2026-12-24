@@ -215,7 +215,7 @@ pub fn list_sessions_sql(filter: &SessionFilter, search: Option<&str>) -> BuiltQ
             b.name AS bean_name, b.roast_date, g.brand || ' ' || g.model AS grinder_name \
          FROM brewing_sessions s \
          JOIN coffee_beans b ON s.bean_id = b.id \
-         JOIN grinders g ON s.grinder_id = g.id",
+         LEFT JOIN grinders g ON s.grinder_id = g.id",
     );
 
     if !predicates.is_empty() {
@@ -254,7 +254,7 @@ pub fn count_sessions_sql(filter: &SessionFilter, search: Option<&str>) -> Built
         "SELECT COUNT(*) \
          FROM brewing_sessions s \
          JOIN coffee_beans b ON s.bean_id = b.id \
-         JOIN grinders g ON s.grinder_id = g.id",
+         LEFT JOIN grinders g ON s.grinder_id = g.id",
     );
 
     if !predicates.is_empty() {
@@ -476,7 +476,9 @@ mod tests {
         assert!(built
             .sql
             .contains("JOIN coffee_beans b ON s.bean_id = b.id"));
-        assert!(built.sql.contains("JOIN grinders g ON s.grinder_id = g.id"));
+        assert!(built
+            .sql
+            .contains("LEFT JOIN grinders g ON s.grinder_id = g.id"));
         // No WHERE when there are no predicates.
         assert!(!built.sql.contains(" WHERE "));
         assert!(built.sql.contains("ORDER BY s.created_at DESC, s.id DESC"));

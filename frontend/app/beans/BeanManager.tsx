@@ -88,7 +88,7 @@ const BeanListItem: React.FC<BeanListItemProps> = ({ bean, now, onEdit, onViewUs
           <Chip size="small" label={fresh ? 'Fresh' : 'Aged'} color={fresh ? 'success' : 'default'} />
         </Stack>
         <Typography variant="body2" color="text.secondary">
-          {[bean.origin, formatRemaining(bean.remainingGrams), brewsLeftLabel(bean)].filter(Boolean).join(' • ')}
+          {[bean.origin, bean.preGround && 'Pre-ground', formatRemaining(bean.remainingGrams), brewsLeftLabel(bean)].filter(Boolean).join(' • ')}
         </Typography>
         {bean.lastBrew && (
           <Typography variant="body2" sx={{ mt: 1 }}>
@@ -196,7 +196,7 @@ interface BeanEditorDialogProps {
   /** Whether successful creates should leave the dialog open. */
   addMany: boolean;
   /** Updates a single form field. */
-  updateField: (field: keyof BeanFormState, value: string) => void;
+  updateField: <K extends keyof BeanFormState>(field: K, value: BeanFormState[K]) => void;
   /** Toggles continuous bean entry. */
   onAddManyChange: (checked: boolean) => void;
   /** Closes the dialog without saving. */
@@ -262,6 +262,12 @@ const BeanEditorDialog: React.FC<BeanEditorDialogProps> = ({
           label="Remaining grams"
           value={form.remainingGrams}
           onChange={e => updateField('remainingGrams', e.target.value)}
+        />
+        <FormControlLabel
+          control={
+            <Checkbox checked={form.preGround} onChange={e => updateField('preGround', e.target.checked)} />
+          }
+          label="Pre-ground coffee (no grinder needed)"
         />
         <TextField
           label="Variety"
@@ -444,7 +450,7 @@ export function BeanManager({
   };
 
   /** Update one field in the bean editor. */
-  const updateField = (field: keyof BeanFormState, value: string) => {
+  const updateField = <K extends keyof BeanFormState>(field: K, value: BeanFormState[K]) => {
     setForm(prev => ({ ...prev, [field]: value }));
   };
 

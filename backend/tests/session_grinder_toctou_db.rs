@@ -114,9 +114,9 @@ fn pour_over_request(
 ) -> CreateBrewingSessionRequest {
     CreateBrewingSessionRequest {
         bean_id,
-        grinder_id,
+        grinder_id: Some(grinder_id),
         brewing_method: BrewingMethod::V60,
-        grind_setting,
+        grind_setting: Some(grind_setting),
         water_temp_celsius: Some(93),
         brew_time_seconds: Some(180),
         coffee_grams: 20.0,
