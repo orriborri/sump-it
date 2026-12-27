@@ -2,6 +2,7 @@
 //! Provides REST endpoints for the coffee brewing backend.
 
 mod beans;
+pub mod catalogue;
 mod grinders;
 mod sessions;
 
@@ -30,6 +31,7 @@ pub fn router(pool: PgPool) -> Router {
 
     Router::new()
         .nest("/beans", beans::router())
+        .nest("/catalogue", catalogue::router(Default::default()))
         .nest("/grinders", grinders::router())
         .nest("/sessions", sessions::router())
         .route("/methods", get(list_methods))

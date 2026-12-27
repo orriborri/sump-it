@@ -95,13 +95,24 @@ pub fn validate_bean_fields(
 }
 
 /// Accepts the digits of an EAN-8, UPC-A, EAN-13 or GTIN-14.
-fn validate_barcode(barcode: &str) -> Result<(), validator::ValidationError> {
+pub(crate) fn validate_barcode(barcode: &str) -> Result<(), validator::ValidationError> {
     let digits = barcode.bytes().all(|byte| byte.is_ascii_digit());
     if digits && (8..=14).contains(&barcode.len()) {
         Ok(())
     } else {
         Err(validator::ValidationError::new("barcode"))
     }
+}
+
+/// What a product catalogue knows about a barcode.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CatalogueProduct {
+    pub name: String,
+    pub origin: Option<String>,
+    pub grams: Option<f32>,
+    pub pre_ground: bool,
 }
 
 /// Request for creating a new coffee bean
