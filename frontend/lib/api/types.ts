@@ -10,6 +10,7 @@
 // `cargo test export_bindings`); they are the single source of truth for the
 // API contract and must never be edited by hand. Import generated types from
 // this barrel so the rest of the frontend has one stable import path.
+export type { CatalogueProduct } from '../generated/CatalogueProduct';
 export type { CoffeeBean } from '../generated/CoffeeBean';
 export type { CreateCoffeeBeanRequest } from '../generated/CreateCoffeeBeanRequest';
 export type { BeanUsageRecord } from '../generated/BeanUsageRecord';

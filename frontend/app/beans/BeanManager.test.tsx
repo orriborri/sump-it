@@ -413,7 +413,7 @@ describe('scanning a bag', () => {
       makeClient({ create }),
       vi.fn(async () => ({ name: 'Lavazza Qualita Oro', grams: 250 }))
     );
-    expect(await screen.findByText(/Filled in from Open Food Facts/)).toBeInTheDocument();
+    expect(await screen.findByText(/Filled in from a product catalogue/)).toBeInTheDocument();
     expect(lookup).toHaveBeenCalledWith(BARCODE);
     expect(screen.getByLabelText('Name')).toHaveValue('Lavazza Qualita Oro');
     await user.type(screen.getByLabelText('Origin'), 'Blend');

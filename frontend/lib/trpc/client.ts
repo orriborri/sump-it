@@ -11,6 +11,7 @@ import type {
   BeanUsageRecord,
   BrewResultRequest,
   BrewingSession,
+  CatalogueProduct,
   CoffeeBean,
   CreateBrewingSessionRequest,
   CreateCoffeeBeanRequest,
@@ -128,6 +129,10 @@ export async function apiFetch<T>(
 export const coffeeBrewerClient = {
   methods: {
     list: () => apiFetch<MethodRecipe[]>('/methods'),
+  },
+
+  catalogue: {
+    find: (barcode: string) => apiFetch<CatalogueProduct>(`/catalogue/${barcode}`),
   },
 
   beans: {
