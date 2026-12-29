@@ -1,6 +1,7 @@
-// Barcodes on coffee bags, and what Open Food Facts knows about them.
+// Barcodes on coffee bags, and what product catalogues know about them.
 
 import type { CoffeeBean } from '../api/types';
+import { coffeeBrewerClient } from '../trpc/client';
 
 /**
  * The code as stored, or `null` when it is not a real one. The check digit
@@ -35,10 +36,25 @@ function text(value: unknown): string | undefined {
 }
 
 /**
- * Look a barcode up in Open Food Facts. Never fails: an unknown product and an
- * unreachable catalogue both mean the details are typed by hand.
+ * Look a barcode up. Never fails: an unknown product and an unreachable
+ * catalogue both mean the details are typed by hand. The backend's catalogues
+ * fill in what Open Food Facts leaves out.
  */
 export async function lookupProduct(barcode: string): Promise<Product> {
+  const [food, { data: other }] = await Promise.all([
+    lookupOpenFoodFacts(barcode),
+    coffeeBrewerClient.catalogue.find(barcode),
+  ]);
+  return {
+    name: food.name ?? other?.name,
+    origin: food.origin ?? other?.origin ?? undefined,
+    grams: food.grams ?? other?.grams ?? undefined,
+    preGround: other?.preGround || food.preGround,
+  };
+}
+
+/** What Open Food Facts knows; nothing when it can't be reached. */
+async function lookupOpenFoodFacts(barcode: string): Promise<Product> {
   const fields = 'product_name,brands,origins,product_quantity,product_quantity_unit,categories_tags';
   try {
     const response = await fetch(`https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=${fields}`, {

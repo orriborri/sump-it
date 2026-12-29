@@ -25,9 +25,13 @@ describe('normalizeBarcode', () => {
 });
 
 describe('lookupProduct', () => {
-  /** Answer like Open Food Facts does. */
-  const answer = (body: unknown) => {
-    const fetch = vi.fn().mockResolvedValue({ json: async () => body });
+  /** Answer like Open Food Facts does, and like the backend when it knows `other`. */
+  const answer = (body: unknown, other?: unknown) => {
+    const fetch = vi.fn(async (url: string) =>
+      url.includes('openfoodfacts')
+        ? { json: async () => body }
+        : { ok: other !== undefined, status: other ? 200 : 404, json: async () => other ?? { error: 'Product not found' } }
+    );
     vi.stubGlobal('fetch', fetch);
     return fetch;
   };
@@ -62,6 +66,15 @@ describe('lookupProduct', () => {
     expect(await lookupProduct('1')).toEqual({ name: 'Lavazza', origin: undefined, grams: 250, preGround: false });
     answer({ product: { product_name: 'Filter', product_quantity: 330, product_quantity_unit: 'ml' } });
     expect(await lookupProduct('1')).toEqual({ name: 'Filter', origin: undefined, grams: undefined, preGround: false });
+  });
+
+  it('fills the gaps from the other catalogues', async () => {
+    const other = { name: 'Paulig Café Barcelona', origin: 'Colombia', grams: 450, preGround: true };
+    const fetch = answer({ product: { brands: 'Paulig' } }, other);
+    expect(await lookupProduct('6411300170562')).toEqual({ ...other, name: 'Paulig' });
+    expect(fetch.mock.calls[1][0]).toContain('/catalogue/6411300170562');
+    answer({ status: 0 }, { ...other, origin: null, grams: null, preGround: false });
+    expect(await lookupProduct('1')).toEqual({ name: other.name, preGround: false });
   });
 
   it('knows nothing about a missing product', async () => {

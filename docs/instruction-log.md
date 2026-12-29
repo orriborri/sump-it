@@ -221,3 +221,14 @@ it as such. The grind chart leaves these brews out.
 
 **Follow-up:** Make the roast date optional, because ground supermarket coffee
 usually shows only a best-before date. Without one, no freshness is shown.
+
+## 2026-12-27 — More barcode catalogues
+
+**Source:** User request in a coding session.
+
+**Request:** Add more sources for scanned beans.
+
+**Clarifications and decisions:** Crema.fi's public product search is asked
+first, then UPCitemdb. Neither can be called from a browser, so the backend asks
+them; they fill in what Open Food Facts leaves out. K-Ruoka and S-kaupat refuse
+automated requests and are not used.

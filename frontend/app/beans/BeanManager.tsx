@@ -419,7 +419,7 @@ export function BeanManager({
       latestBag(known, barcode)
         ? 'Filled in from your last bag. Check the weight, and add the roast date if it is on the bag.'
         : product.name
-          ? 'Filled in from Open Food Facts. Check it and add what is missing.'
+          ? 'Filled in from a product catalogue. Check it and add what is missing.'
           : 'This coffee is new here. Fill it in once, and the next bag is filled in for you.'
     );
   };
