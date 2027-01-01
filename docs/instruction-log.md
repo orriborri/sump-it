@@ -239,3 +239,10 @@ automated requests and are not used.
 **Request:** Fix integer overflow in `Pagination::from_offset` when `offset = i32::MAX` and `limit = 1`. Make struct fields private; add `offset()` accessor alongside existing `page()` and `page_size()`.
 **Changes:** `backend/src/pagination.rs` — fields privatised, `offset()` and `limit()` accessors added, page calculation cast to i64 to prevent overflow; five API/service files updated to use accessors.
 **Verification:** `CARGO_HOME=/tmp/cargo-home cargo test --lib` — all 92 tests pass including `maximum_offset_with_minimum_limit_does_not_overflow`.
+
+## 2026-11-xx — #219 fix(frontend): validate error envelope shape at the REST client boundary
+
+**Source:** GitHub issue #219.
+**Request:** Replace the unsafe `as Partial<ErrorResponse>` cast in `apiFetch` with explicit runtime narrowing. Malformed error bodies (null, arrays, non-string error field, non-string-array details) fall back to the HTTP status message.
+**Changes:** `frontend/lib/trpc/client.ts` — `as Partial<ErrorResponse>` replaced with `isPlainObject` narrowing; `ErrorResponse` import removed if unused. `frontend/lib/trpc/client.test.ts` — 9 new parameterised tests added.
+**Verification:** `npx vitest run` — all tests pass including 9 new ones. `npx tsc --noEmit` and `npm run check:dependencies` clean.
