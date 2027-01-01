@@ -232,3 +232,10 @@ usually shows only a best-before date. Without one, no freshness is shown.
 first, then UPCitemdb. Neither can be called from a browser, so the backend asks
 them; they fill in what Open Food Facts leaves out. K-Ruoka and S-kaupat refuse
 automated requests and are not used.
+
+## 2026-11-xx — #220 fix(backend): prevent integer overflow in Pagination::from_offset; make fields private
+
+**Source:** GitHub issue #220.
+**Request:** Fix integer overflow in `Pagination::from_offset` when `offset = i32::MAX` and `limit = 1`. Make struct fields private; add `offset()` accessor alongside existing `page()` and `page_size()`.
+**Changes:** `backend/src/pagination.rs` — fields privatised, `offset()` and `limit()` accessors added, page calculation cast to i64 to prevent overflow; five API/service files updated to use accessors.
+**Verification:** `CARGO_HOME=/tmp/cargo-home cargo test --lib` — all 92 tests pass including `maximum_offset_with_minimum_limit_does_not_overflow`.

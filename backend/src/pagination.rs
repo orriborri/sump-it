@@ -96,8 +96,7 @@ impl Pagination {
         // Cast to i64 before adding 1 so that offset=i32::MAX with limit=1 does
         // not overflow i32 (i32::MAX / 1 = i32::MAX, +1 would wrap in release or
         // panic in debug). Clamp back to i32::MAX to keep the field type stable.
-        let page = (i64::from(offset) / i64::from(limit) + 1)
-            .min(i64::from(i32::MAX)) as i32;
+        let page = (i64::from(offset) / i64::from(limit) + 1).min(i64::from(i32::MAX)) as i32;
         Self {
             page,
             limit,
@@ -175,7 +174,10 @@ mod tests {
         assert_eq!(Pagination::from_page(Some(1), Some(0)).limit(), 1);
         assert_eq!(Pagination::from_page(Some(1), Some(-5)).limit(), 1);
         // >MAX clamps down.
-        assert_eq!(Pagination::from_page(Some(1), Some(1000)).limit(), MAX_LIMIT);
+        assert_eq!(
+            Pagination::from_page(Some(1), Some(1000)).limit(),
+            MAX_LIMIT
+        );
         // Boundaries kept.
         assert_eq!(Pagination::from_page(Some(1), Some(1)).limit(), 1);
         assert_eq!(
@@ -289,7 +291,10 @@ mod tests {
     #[test]
     fn maximum_offset_with_minimum_limit_does_not_overflow() {
         let p = Pagination::from_offset(Some(1), Some(i32::MAX), None);
-        assert!(p.offset() >= 0, "offset must not be negative after overflow");
+        assert!(
+            p.offset() >= 0,
+            "offset must not be negative after overflow"
+        );
         assert!(p.page() > 0, "page must be positive");
     }
 }
