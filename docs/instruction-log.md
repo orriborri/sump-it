@@ -232,3 +232,17 @@ usually shows only a best-before date. Without one, no freshness is shown.
 first, then UPCitemdb. Neither can be called from a browser, so the backend asks
 them; they fill in what Open Food Facts leaves out. K-Ruoka and S-kaupat refuse
 automated requests and are not used.
+
+## 2026-12-27 — Resolve frontier tickets #218, #219, #220 (issue #221)
+
+**Source:** [Issue #221](https://github.com/orriborri/sump-it/issues/221)
+
+**Request:** Implement the three independent frontier tickets as a group.
+
+**#220 — Pagination overflow + private fields:** Made `Pagination` struct fields private; added `offset()` accessor; fixed `from_offset` to use `i64` arithmetic preventing overflow at `offset = i32::MAX, limit = 1`; updated five callers to use accessor methods.
+
+**#219 — REST client error envelope validation:** Replaced `as Partial<ErrorResponse>` cast with explicit `isPlainObject` runtime narrowing; malformed envelopes (null, array, non-string error, non-string-array details) fall back to HTTP status message; added 9 parameterized tests.
+
+**#218 — CI cargo fmt:** Added `components: rustfmt` to the stable toolchain install in the `contract` job; added `Backend formatting` step running `cargo fmt --check`.
+
+**Implementation:** [PR for feat/frontier-221 branch]
