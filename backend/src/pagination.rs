@@ -291,10 +291,7 @@ mod tests {
     #[test]
     fn maximum_offset_with_minimum_limit_does_not_overflow() {
         let p = Pagination::from_offset(Some(1), Some(i32::MAX), None);
-        assert!(
-            p.offset() >= 0,
-            "offset must not be negative after overflow"
-        );
-        assert!(p.page() > 0, "page must be positive");
+        assert_eq!(p.offset(), i32::MAX, "offset must equal i32::MAX");
+        assert_eq!(p.page(), i32::MAX, "page must be clamped to i32::MAX");
     }
 }
