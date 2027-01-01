@@ -338,6 +338,55 @@ describe('coffeeBrewerClient.sessions', () => {
   });
 });
 
+describe('apiFetch – malformed error envelope fallback', () => {
+  it.each([
+    ['null body', null],
+    ['array body', ['error', 'something']],
+    ['number body', 42],
+    ['non-string error field', { error: 123, details: ['ok'] }],
+    ['non-string-array details field', { error: 'Oops', details: 'not-array' }],
+    ['details with non-string elements', { error: 'Oops', details: [1, 2, 3] }],
+  ])('falls back to HTTP status message when %s', async (_, body) => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(body, { ok: false, status: 503, statusText: 'Service Unavailable' })
+    );
+    const result = await apiFetch('/beans');
+    expect(result).toEqual({ error: 'HTTP 503: Service Unavailable', details: undefined });
+  });
+
+  it('extracts error when details is missing from body', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ error: 'Oops' }, { ok: false, status: 422, statusText: 'Unprocessable' })
+    );
+    const result = await apiFetch('/beans');
+    expect(result).toEqual({ error: 'Oops', details: undefined });
+  });
+
+  it('extracts both error and details when both are valid', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        { error: 'Insufficient beans', details: ['available: 5g', 'required: 20g'] },
+        { ok: false, status: 409, statusText: 'Conflict' }
+      )
+    );
+    const result = await apiFetch('/beans');
+    expect(result).toEqual({
+      error: 'Insufficient beans',
+      details: ['available: 5g', 'required: 20g'],
+    });
+  });
+
+  it('extracts error when details is a null (valid absence)', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ error: 'Not found', details: null }, { ok: false, status: 404, statusText: 'Not Found' })
+    );
+    const result = await apiFetch('/beans');
+    // null details: the old cast would pass null through as `details: null`, but
+    // since details should be string[] | undefined, treat null as absence.
+    expect(result.error).toBe('Not found');
+  });
+});
+
 describe('API base URL env branch', () => {
   it('uses NEXT_PUBLIC_API_URL when it is set', async () => {
     vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://api.example.test/api');
