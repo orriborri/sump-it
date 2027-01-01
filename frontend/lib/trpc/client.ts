@@ -16,7 +16,6 @@ import type {
   CreateBrewingSessionRequest,
   CreateCoffeeBeanRequest,
   CreateGrinderRequest,
-  ErrorResponse,
   Grinder,
   MethodRecipe,
   PaginatedResponse,
@@ -96,13 +95,25 @@ export async function apiFetch<T>(
     });
 
     if (!response.ok) {
-      const errorData = (await response
-        .json()
-        .catch(() => ({}))) as Partial<ErrorResponse>;
-      return {
-        error: errorData.error ?? `HTTP ${response.status}: ${response.statusText}`,
-        details: errorData.details ?? undefined,
-      };
+      const fallback = `HTTP ${response.status}: ${response.statusText}`;
+      const body: unknown = await response.json().catch(() => ({}));
+      const isPlainObject =
+        typeof body === 'object' && body !== null && !Array.isArray(body);
+      if (!isPlainObject) {
+        return { error: fallback };
+      }
+      const record = body as Record<string, unknown>;
+      if (typeof record['error'] !== 'string') {
+        return { error: fallback };
+      }
+      const rawDetails = record['details'];
+      const details =
+        rawDetails == null
+          ? undefined
+          : Array.isArray(rawDetails) && rawDetails.every((d) => typeof d === 'string')
+            ? (rawDetails as string[])
+            : undefined;
+      return { error: record['error'], details };
     }
 
     // 204 No Content (e.g. DELETE) has no body to parse.

@@ -247,3 +247,24 @@ check on `main`; the new step enforces it for all future commits and pull
 requests.
 
 **Implementation:** Added the step to `.github/workflows/contract.yml`.
+
+## 2026-12-27 — Validate error envelope shape at REST client boundary
+
+**Source:** [Issue #219](https://github.com/orriborri/sump-it/issues/219).
+
+**Request:** Replace the unsafe `as Partial<ErrorResponse>` cast in `apiFetch`
+with explicit runtime narrowing. Malformed error bodies (null, arrays,
+non-string `error` fields, non-string-array `details`) must fall back to the
+HTTP status message instead of silently passing through.
+
+**Decision:** Add a runtime narrowing check after parsing the error response
+body. The check verifies: the value is a non-null plain object (not an array),
+`body.error` is a string (otherwise fall back to the HTTP status message), and
+`body.details` is null, undefined, or an array of strings (otherwise omit
+details). Remove the now-unused `ErrorResponse` import from the client.
+
+**Implementation:**
+- `frontend/lib/trpc/client.ts`: replaced `as Partial<ErrorResponse>` with
+  inline runtime narrowing; removed the `ErrorResponse` import.
+- `frontend/lib/trpc/client.test.ts`: added four tests covering the malformed
+  cases (null body, array body, non-string error field, non-array details).
