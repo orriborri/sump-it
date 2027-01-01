@@ -16,7 +16,6 @@ import type {
   CreateBrewingSessionRequest,
   CreateCoffeeBeanRequest,
   CreateGrinderRequest,
-  ErrorResponse,
   Grinder,
   MethodRecipe,
   PaginatedResponse,
@@ -79,7 +78,7 @@ function buildQuery(params?: Record<string, string | number | boolean | undefine
 /**
  * Perform a typed request against the backend. The caller declares the success
  * payload type `T`; errors are surfaced through the `error`/`details` fields
- * (shaped like the generated `ErrorResponse`) rather than thrown.
+ * rather than thrown.
  */
 export async function apiFetch<T>(
   endpoint: string,
@@ -96,13 +95,28 @@ export async function apiFetch<T>(
     });
 
     if (!response.ok) {
-      const errorData = (await response
-        .json()
-        .catch(() => ({}))) as Partial<ErrorResponse>;
-      return {
-        error: errorData.error ?? `HTTP ${response.status}: ${response.statusText}`,
-        details: errorData.details ?? undefined,
-      };
+      const rawBody: unknown = await response.json().catch(() => undefined);
+      const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+        typeof v === 'object' && v !== null && !Array.isArray(v);
+      const hasValidError =
+        isPlainObject(rawBody) && typeof rawBody['error'] === 'string';
+      // null details counts as absent (valid); only a non-null non-array or an
+      // array with non-string elements is a malformed envelope.
+      const rawDetails = isPlainObject(rawBody) ? rawBody['details'] : undefined;
+      const detailsPresent = rawDetails !== undefined && rawDetails !== null;
+      const hasValidDetails =
+        detailsPresent &&
+        Array.isArray(rawDetails) &&
+        (rawDetails as unknown[]).every((d) => typeof d === 'string');
+      // If details are present but malformed, reject the entire envelope.
+      const envelopeValid = hasValidError && (!detailsPresent || hasValidDetails);
+      const errorString = envelopeValid
+        ? (rawBody as Record<string, unknown>)['error'] as string
+        : `HTTP ${response.status}: ${response.statusText}`;
+      const details = envelopeValid && hasValidDetails
+        ? (rawDetails as string[])
+        : undefined;
+      return { error: errorString, details };
     }
 
     // 204 No Content (e.g. DELETE) has no body to parse.
