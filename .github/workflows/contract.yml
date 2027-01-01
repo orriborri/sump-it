@@ -76,6 +76,10 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Check Rust formatting
+        working-directory: backend
+        run: cargo fmt --check
+
       - name: Cache cargo
         uses: actions/cache@v4
         with:

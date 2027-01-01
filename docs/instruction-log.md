@@ -232,3 +232,18 @@ usually shows only a best-before date. Without one, no freshness is shown.
 first, then UPCitemdb. Neither can be called from a browser, so the backend asks
 them; they fill in what Open Food Facts leaves out. K-Ruoka and S-kaupat refuse
 automated requests and are not used.
+
+## 2026-12-27 — Enforce Rust formatting in CI
+
+**Source:** [Issue #218](https://github.com/orriborri/sump-it/issues/218).
+
+**Request:** Add `cargo fmt --check` to CI so that unformatted Rust code is
+caught automatically, not just by convention.
+
+**Decision:** Add a `Check Rust formatting` step to the `contract` job in
+`.github/workflows/contract.yml`, immediately after the stable Rust toolchain
+is installed and before the cargo cache step. The backend already passes the
+check on `main`; the new step enforces it for all future commits and pull
+requests.
+
+**Implementation:** Added the step to `.github/workflows/contract.yml`.
