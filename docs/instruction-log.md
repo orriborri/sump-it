@@ -232,3 +232,17 @@ usually shows only a best-before date. Without one, no freshness is shown.
 first, then UPCitemdb. Neither can be called from a browser, so the backend asks
 them; they fill in what Open Food Facts leaves out. K-Ruoka and S-kaupat refuse
 automated requests and are not used.
+
+## 2026-12-28 — Enforce backend formatting in CI
+
+**Source:** Task to implement open PR #207 (branch: spec-frontier-validate-195).
+
+**Request:** Add `cargo fmt --check` to the CI contract job so formatting
+regressions are caught automatically. The backend already passes the check on
+main; this enforces it going forward.
+
+**Implementation:** Updated `.github/workflows/contract.yml`: the `contract`
+job's `Install Rust toolchain` step now installs the `rustfmt` component, and a
+new `Backend formatting` step runs `cargo fmt --check` in the backend directory
+before the cargo cache and code-generation steps. Updated the top-of-file
+comment to reflect the new check.
