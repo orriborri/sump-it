@@ -200,7 +200,7 @@ pub struct BrewParams {
     pub bean_id: Uuid,
     pub grinder_id: Option<Uuid>,
     pub brewing_method: BrewingMethod,
-    pub grind_setting: Option<i32>,
+    pub grind_setting: Option<f64>,
     pub coffee_grams: f32,
     pub water_grams: f32,
     pub water_temp_celsius: Option<i32>,
@@ -333,8 +333,7 @@ pub fn validate(
     // that was bought ground has neither.
     match (grinder, params.grind_setting) {
         (None, None) => {}
-        (Some(grinder), Some(setting)) if grinder.is_valid_setting(setting) => {}
-        (Some(grinder), Some(setting)) => {
+        (Some(grinder), Some(setting)) if !grinder.is_valid_setting(setting) => {
             return Err(ValidationErrorType::GrindSettingOutOfRange {
                 setting,
                 min: grinder.min_setting,
@@ -342,6 +341,14 @@ pub fn validate(
                 grinder: grinder.full_name(),
             });
         }
+        (Some(grinder), Some(setting)) if !grinder.has_click(setting) => {
+            return Err(ValidationErrorType::Validation(format!(
+                "Grind setting {setting} is between clicks on {}: clicks per number: {}",
+                grinder.full_name(),
+                grinder.clicks_per_number
+            )));
+        }
+        (Some(_), Some(_)) => {}
         _ => {
             return Err(ValidationErrorType::Validation(
                 "Choose a grinder and a grind setting".to_string(),
@@ -430,6 +437,7 @@ mod tests {
             grinder_type: GrinderType::BurrConical,
             min_setting: min,
             max_setting: max,
+            clicks_per_number: 1,
             scale_type: Some("step".to_string()),
             description: None,
             is_active: true,
@@ -446,7 +454,7 @@ mod tests {
             bean_id: Uuid::new_v4(),
             grinder_id: Some(Uuid::new_v4()),
             brewing_method: method,
-            grind_setting: Some(20),
+            grind_setting: Some(20.0),
             coffee_grams: coffee,
             water_grams: water,
             // Midpoints of the method's optional ranges keep them in-band.
@@ -827,7 +835,7 @@ mod tests {
         let (coffee, water) = in_band_amounts(&BrewingMethod::V60);
 
         // In range (inclusive boundaries) passes.
-        for setting in [5, 18, 30] {
+        for setting in [5.0, 18.0, 30.0] {
             let params = BrewParams {
                 grind_setting: Some(setting),
                 ..valid_params(BrewingMethod::V60, coffee, water)
@@ -842,7 +850,7 @@ mod tests {
         // Below min and above max fail with the grinder error naming the range.
         let below = validate(
             BrewParams {
-                grind_setting: Some(4),
+                grind_setting: Some(4.0),
                 ..valid_params(BrewingMethod::V60, coffee, water)
             },
             Some(&g),
@@ -852,7 +860,6 @@ mod tests {
         assert!(matches!(
             below,
             Err(ValidationErrorType::GrindSettingOutOfRange {
-                setting: 4,
                 min: 5,
                 max: 30,
                 ..
@@ -864,7 +871,7 @@ mod tests {
         );
         let above = validate(
             BrewParams {
-                grind_setting: Some(31),
+                grind_setting: Some(31.0),
                 ..valid_params(BrewingMethod::V60, coffee, water)
             },
             Some(&g),
@@ -873,6 +880,35 @@ mod tests {
             above,
             Err(ValidationErrorType::GrindSettingOutOfRange { .. })
         ));
+    }
+
+    #[test]
+    fn grind_setting_must_be_a_click_on_the_dial() {
+        // A Fellow Ode: 1 to 11 with three clicks per number.
+        let ode = Grinder {
+            clicks_per_number: 3,
+            ..grinder(1, 11)
+        };
+        let (coffee, water) = in_band_amounts(&BrewingMethod::V60);
+        let at = |setting, grinder: &Grinder| {
+            validate(
+                BrewParams {
+                    grind_setting: Some(setting),
+                    ..valid_params(BrewingMethod::V60, coffee, water)
+                },
+                Some(grinder),
+            )
+        };
+        for setting in [1.0, 1.1, 4.1, 4.2, 9.2, 10.2, 11.0] {
+            assert!(at(setting, &ode).is_ok(), "{setting}");
+        }
+        for setting in [0.2, 4.3, 4.15, 4.9, 11.1] {
+            assert!(at(setting, &ode).is_err(), "{setting}");
+        }
+        assert_eq!(
+            at(4.1, &grinder(1, 11)).unwrap_err().to_string(),
+            "Validation failed: Grind setting 4.1 is between clicks on Comandante C40: clicks per number: 1"
+        );
     }
 
     #[test]

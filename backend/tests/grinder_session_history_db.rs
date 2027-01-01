@@ -115,6 +115,7 @@ async fn retiring_grinder_preserves_session_and_bean_history() {
             grinder_type: GrinderType::BurrConical,
             min_setting: 0,
             max_setting: 40,
+            clicks_per_number: 1,
             scale_type: None,
             description: None,
         })
@@ -129,7 +130,7 @@ async fn retiring_grinder_preserves_session_and_bean_history() {
             bean_id,
             grinder_id: Some(grinder.id),
             brewing_method: BrewingMethod::Espresso,
-            grind_setting: Some(12),
+            grind_setting: Some(12.0),
             water_temp_celsius: Some(93),
             brew_time_seconds: Some(30),
             coffee_grams: 18.0,
@@ -222,6 +223,7 @@ async fn retiring_already_retired_grinder_reports_no_row() {
             grinder_type: GrinderType::BurrConical,
             min_setting: 0,
             max_setting: 40,
+            clicks_per_number: 1,
             scale_type: None,
             description: None,
         })

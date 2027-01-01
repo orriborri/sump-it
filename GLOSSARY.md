@@ -13,7 +13,7 @@
 
 ### Grinder
 - **Definition**: Coffee grinding equipment with setting ranges
-- **Attributes**: brand, model, grinder type, min setting, max setting, scale type
+- **Attributes**: brand, model, grinder type, min setting, max setting, clicks per number, scale type
 - **Types**: BurrConical, BurrFlat, Blade, Manual, Electric
 - **Business Rules**:
   - Max setting must be greater than min setting
@@ -49,7 +49,8 @@
 
 ### Grind Setting Validation
 - Each grinder has a valid range (min-max)
-- Settings must be integers within this range
+- The decimal counts clicks past the number: with three clicks per number the dial goes 4, 4.1, 4.2, 5
+- Settings must be on a click within this range
 - Validation occurs at both application and database levels
 
 ### Inventory Management

@@ -4,4 +4,4 @@ import type { GrinderType } from "./GrinderType";
 /**
  * Request for creating a new grinder
  */
-export type CreateGrinderRequest = { brand: string, model: string, grinderType: GrinderType, minSetting: number, maxSetting: number, scaleType: string | null, description: string | null, };
+export type CreateGrinderRequest = { brand: string, model: string, grinderType: GrinderType, minSetting: number, maxSetting: number, clicksPerNumber: number, scaleType: string | null, description: string | null, };

@@ -14,6 +14,7 @@ function makeGrinder(overrides: Partial<Grinder> = {}): Grinder {
     grinderType: 'BurrConical',
     minSetting: 0,
     maxSetting: 40,
+    clicksPerNumber: 1,
     scaleType: 'step',
     description: 'Hand grinder',
     isActive: true,
@@ -132,6 +133,21 @@ describe('GrinderManager', () => {
     expect(await screen.findByText('Comandante C40')).toBeInTheDocument();
     expect(client.create).toHaveBeenCalledWith(
       expect.objectContaining({ brand: 'Comandante', model: 'C40' })
+    );
+  });
+
+  it('submits the clicks between the numbers of the dial', async () => {
+    const client = makeClient();
+    render(<GrinderManager client={client} />);
+    await screen.findByText(/No grinders yet/i);
+
+    await fillField('Brand', 'Fellow');
+    await fillField('Model', 'Ode');
+    await fillField('Clicks per Number', '3');
+    await userEvent.click(screen.getByRole('button', { name: 'Add Grinder' }));
+
+    await waitFor(() =>
+      expect(client.create).toHaveBeenCalledWith(expect.objectContaining({ clicksPerNumber: 3 }))
     );
   });
 

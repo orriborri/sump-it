@@ -305,6 +305,7 @@ export function BrewWorkflow({ client = coffeeBrewerClient }: BrewWorkflowProps)
       limits={limits}
       selectedGrinder={grinder}
       lastBrew={lastBrew}
+      advice={lastBrew && bean?.lastBrew?.suggestions}
     />,
     started && (
       <BrewFeedback
@@ -314,6 +315,7 @@ export function BrewWorkflow({ client = coffeeBrewerClient }: BrewWorkflowProps)
         startedAt={started.at}
         onRestart={() => setStarted({ ...started, at: Date.now() })}
         limits={limits}
+        grinder={grinder}
         household={household}
       />
     ),

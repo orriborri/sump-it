@@ -24,6 +24,7 @@ export interface GrinderFormState {
   grinderType: GrinderType;
   minSetting: number;
   maxSetting: number;
+  clicksPerNumber: number;
   scaleType: string;
   description: string;
 }
@@ -36,6 +37,7 @@ export function emptyGrinderForm(): GrinderFormState {
     grinderType: 'BurrConical',
     minSetting: 0,
     maxSetting: 40,
+    clicksPerNumber: 1,
     scaleType: '',
     description: '',
   };
@@ -68,6 +70,9 @@ export function validateGrinderForm(form: GrinderFormState): string | null {
   if (form.maxSetting <= form.minSetting) {
     return `Maximum setting (${form.maxSetting}) must be greater than minimum setting (${form.minSetting})`;
   }
+  if (!Number.isInteger(form.clicksPerNumber) || form.clicksPerNumber < 1 || form.clicksPerNumber > 10) {
+    return 'Clicks per number must be a whole number from 1 to 10';
+  }
   return null;
 }
 
@@ -83,6 +88,7 @@ export function toCreateGrinderRequest(form: GrinderFormState): CreateGrinderReq
     grinderType: form.grinderType,
     minSetting: form.minSetting,
     maxSetting: form.maxSetting,
+    clicksPerNumber: form.clicksPerNumber,
     scaleType: form.scaleType.trim() === '' ? null : form.scaleType.trim(),
     description: form.description.trim() === '' ? null : form.description.trim(),
   };

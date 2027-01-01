@@ -111,6 +111,19 @@ describe('rating', () => {
     expect(form).toMatchObject({ rating: 8, secondRating: 6 });
   });
 
+  it('hints at what to change and notes the chosen hint', () => {
+    render(<Harness />);
+    press('Too bitter');
+    press('Too sour');
+    expect(screen.queryByText('Brew a little shorter')).not.toBeInTheDocument();
+    press('Use hotter water');
+    press('Brew a little longer');
+    expect(form.suggestions).toBe('Use hotter water\nBrew a little longer');
+    expect(screen.getByRole('button', { name: 'Noted: Use hotter water' })).toBeDisabled();
+    press('Too sour');
+    expect(screen.queryByText('Noted: Use hotter water')).not.toBeInTheDocument();
+  });
+
   it('records the notes', () => {
     render(<Harness />);
     fireEvent.change(screen.getByLabelText('Tasting notes'), { target: { value: 'Jasmine' } });

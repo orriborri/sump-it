@@ -32,6 +32,7 @@ describe('emptyGrinderForm', () => {
       grinderType: 'BurrConical',
       minSetting: 0,
       maxSetting: 40,
+      clicksPerNumber: 1,
       scaleType: '',
       description: '',
     });
@@ -72,6 +73,15 @@ describe('validateGrinderForm', () => {
     );
   });
 
+  it('rejects clicks per number that are not 1 to 10', () => {
+    for (const clicksPerNumber of [0, 2.5, 11]) {
+      expect(validateGrinderForm(validForm({ clicksPerNumber }))).toBe(
+        'Clicks per number must be a whole number from 1 to 10'
+      );
+    }
+    expect(validateGrinderForm(validForm({ clicksPerNumber: 3 }))).toBeNull();
+  });
+
   it('rejects a negative minimum setting', () => {
     expect(validateGrinderForm(validForm({ minSetting: -1, maxSetting: 40 }))).toBe(
       'Minimum setting must be non-negative'
@@ -97,6 +107,7 @@ describe('toCreateGrinderRequest', () => {
         grinderType: 'Manual',
         minSetting: 0,
         maxSetting: 30,
+        clicksPerNumber: 3,
         scaleType: ' step ',
         description: ' Hand grinder ',
       })
@@ -107,6 +118,7 @@ describe('toCreateGrinderRequest', () => {
       grinderType: 'Manual',
       minSetting: 0,
       maxSetting: 30,
+      clicksPerNumber: 3,
       scaleType: 'step',
       description: 'Hand grinder',
     });

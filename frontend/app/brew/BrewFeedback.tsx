@@ -5,7 +5,8 @@
 import { InputAdornment, Stack, TextField, Typography } from '@mui/material';
 
 import { RatingPicker } from '@/app/shared/RatingPicker';
-import type { MethodRecipe } from '@/lib/api/types';
+import { TasteHints } from '@/app/shared/TasteHints';
+import type { Grinder, MethodRecipe } from '@/lib/api/types';
 import { parseOptionalNumber, type BrewFormData } from '@/lib/brew/recipe';
 import type { Household } from '@/lib/household/names';
 import { PourTimer } from './PourTimer';
@@ -22,6 +23,8 @@ interface BrewFeedbackProps {
   onRestart: () => void;
   /** The method's limits, when they could be loaded. */
   limits?: MethodRecipe;
+  /** The grinder used, when there is one. */
+  grinder?: Grinder;
   /** With two names, each person gets a rating. */
   household: Household;
 }
@@ -39,6 +42,7 @@ export function BrewFeedback({
   startedAt,
   onRestart,
   limits,
+  grinder,
   household,
 }: BrewFeedbackProps) {
   const [first = 'Rating', second] = household.length === 2 ? household : [];
@@ -69,6 +73,13 @@ export function BrewFeedback({
           onChange={(secondRating) => updateFormData({ secondRating })}
         />
       )}
+      <TasteHints
+        brew={formData}
+        grinder={grinder}
+        limits={limits}
+        suggestions={formData.suggestions}
+        onSuggest={(suggestions) => updateFormData({ suggestions })}
+      />
       {NOTES.map(({ key, label }) => (
         <TextField
           key={key}

@@ -30,9 +30,10 @@ import {
 } from '@mui/material';
 
 import { RatingPicker } from '@/app/shared/RatingPicker';
+import { TasteHints } from '@/app/shared/TasteHints';
 import { coffeeBrewerClient } from '@/lib/trpc/client';
 import type { BrewingSession, CoffeeBean, SessionListItem } from '@/lib/api/types';
-import { brewAgainHref } from '@/lib/brew/recipe';
+import { brewAgainHref, recipeOf } from '@/lib/brew/recipe';
 import { formatBrewTime } from '@/lib/format';
 import { readHousehold, type Household } from '@/lib/household/names';
 import {
@@ -197,11 +198,11 @@ const FilterPanel: React.FC<FilterPanelProps> = ({ form, updateField, onReset })
 interface SessionCardProps {
   session: SessionListItem;
   household: Household;
-  /** Saves a rating; the rest of the result is kept. */
+  /** Saves a rating or a note for next time; the rest of the result is kept. */
   onRate: (session: SessionListItem, ratings: Ratings) => void;
 }
 
-type Ratings = Partial<Pick<BrewingSession, 'rating' | 'secondRating'>>;
+type Ratings = Partial<Pick<BrewingSession, 'rating' | 'secondRating' | 'suggestions'>>;
 
 /** What was said about a brew, in the order it is read back. */
 function notesOf(session: SessionListItem): [string, string][] {
@@ -277,6 +278,11 @@ const SessionCard: React.FC<SessionCardProps> = ({ session, household, onRate })
               onChange={(value) => onRate(session, { secondRating: value ?? null })}
             />
           )}
+          <TasteHints
+            brew={recipeOf(session)}
+            suggestions={session.suggestions}
+            onSuggest={(suggestions) => onRate(session, { suggestions })}
+          />
         </Stack>
       )}
     </Paper>

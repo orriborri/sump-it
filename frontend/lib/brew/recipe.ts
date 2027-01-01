@@ -74,22 +74,77 @@ export function liveCoffeeRatio(coffeeGrams: number, waterGrams: number): string
   return `1:${(waterGrams / coffeeGrams).toFixed(1)}`;
 }
 
+/** The dial of a grinder: its range, and how often it clicks per number. */
+type Dial = Pick<Grinder, 'minSetting' | 'maxSetting' | 'clicksPerNumber'>;
+
 /**
- * Clamp a grind setting into the selected grinder's inclusive range. Used to
- * keep the grind input bounded to the grinder's min/max. When no grinder is
- * selected the value is returned unchanged.
+ * Keep a grind setting on the selected grinder: inside its range, and on a
+ * click. When no grinder is selected the value is returned unchanged.
  */
-export function clampGrindSetting(setting: number, grinder?: Pick<Grinder, 'minSetting' | 'maxSetting'>): number {
-  if (!grinder) {
-    return setting;
+export function clampGrindSetting(setting: number, grinder?: Dial): number {
+  return grinder ? turnDial(setting, 0, grinder) : setting;
+}
+
+/**
+ * Turn the dial a number of clicks, stopping at its ends. The decimal counts
+ * clicks past the number, so with three clicks 4.2 is followed by 5.
+ */
+export function turnDial(setting: number, by: number, grinder?: Dial): number {
+  const { minSetting, maxSetting, clicksPerNumber } = grinder ?? {
+    minSetting: 0,
+    maxSetting: Infinity,
+    clicksPerNumber: 1,
+  };
+  const inRange = Math.min(maxSetting, Math.max(minSetting, setting));
+  const whole = Math.floor(inRange);
+  const past = Math.min(Math.round((inRange - whole) * 10), clicksPerNumber - 1);
+  const clicks = whole * clicksPerNumber + past + by;
+  const turned = Number(`${Math.floor(clicks / clicksPerNumber)}.${Math.abs(clicks % clicksPerNumber)}`);
+  return Math.min(maxSetting, Math.max(minSetting, turned));
+}
+
+/** A dial's range in words, e.g. `1-11, 3 clicks per number`. */
+export function describeDial({ minSetting, maxSetting, clicksPerNumber }: Dial): string {
+  return `${minSetting}-${maxSetting}${clicksPerNumber > 1 ? `, ${clicksPerNumber} clicks per number` : ''}`;
+}
+
+/** What was wrong with the taste. */
+export type Taste = 'sour' | 'bitter';
+
+/**
+ * What to change next time, strongest first. Sour coffee is under-extracted
+ * and bitter coffee over-extracted, so the hints are each other's opposites.
+ *
+ * shortcut: assumes a lower number grinds finer; give grinders a direction if
+ * one that counts the other way is added.
+ */
+export function tasteHints(
+  taste: Taste,
+  { grindSetting, waterTempCelsius }: Pick<BrewFormData, 'grindSetting' | 'waterTempCelsius'>,
+  grinder?: Dial,
+  limits?: Pick<MethodRecipe, 'waterTempCelsius'>
+): string[] {
+  const sour = taste === 'sour';
+  const hints: string[] = [];
+  const direction = sour ? 'finer' : 'coarser';
+  if (grindSetting !== null && !grinder) {
+    hints.push(`Grind one click ${direction}`);
+  } else if (grindSetting !== null) {
+    const next = turnDial(grindSetting, sour ? -1 : 1, grinder);
+    // At the end of the dial there is nothing finer or coarser to try.
+    if (next !== grindSetting) {
+      hints.push(`Grind one click ${direction}: ${grindSetting} → ${next}`);
+    }
   }
-  if (setting < grinder.minSetting) {
-    return grinder.minSetting;
+  const { min, max } = limits?.waterTempCelsius ?? { min: 0, max: 100 };
+  if (sour && (waterTempCelsius ?? min) < max) {
+    hints.push('Use hotter water');
   }
-  if (setting > grinder.maxSetting) {
-    return grinder.maxSetting;
+  if (!sour && (waterTempCelsius ?? max) > min) {
+    hints.push('Use cooler water');
   }
-  return setting;
+  hints.push(sour ? 'Brew a little longer' : 'Brew a little shorter');
+  return hints;
 }
 
 /**
@@ -363,6 +418,12 @@ export function parameterIssues(
     grinder && { min: grinder.minSetting, max: grinder.maxSetting },
     ''
   );
+  if (form.grindSetting !== null && !issues.some(({ fieldId }) => fieldId === 'grind-input')) {
+    const nearest = clampGrindSetting(form.grindSetting, grinder);
+    if (nearest !== form.grindSetting) {
+      issues.push({ fieldId: 'grind-input', label: 'Grind setting', detail: `between clicks, try ${nearest}` });
+    }
+  }
   check('temperature-input', 'Water temperature', form.waterTempCelsius, limits?.waterTempCelsius, ' °C');
   return issues;
 }

@@ -68,7 +68,7 @@ describe('BrewingParameters', () => {
     const user = userEvent.setup();
     render(<Harness selectedGrinder={makeGrinder({ minSetting: 5, maxSetting: 30 })} />);
     const grind = screen.getByLabelText('Grind setting');
-    expect(grind).toHaveAccessibleDescription('Comandante C40 goes from 5 to 30');
+    expect(grind).toHaveAccessibleDescription('Comandante C40 goes 5-30');
     await user.clear(grind);
     await user.type(grind, '12');
     await user.tab();
@@ -77,6 +77,22 @@ describe('BrewingParameters', () => {
     await user.type(grind, '99');
     await user.tab();
     expect(grind).toHaveValue(30);
+  });
+
+  it('steps through the clicks of the grinder', async () => {
+    const user = userEvent.setup();
+    const grinder = makeGrinder({ minSetting: 1, maxSetting: 11, clicksPerNumber: 3 });
+    render(<Harness initial={{ grindSetting: 4.1 }} selectedGrinder={grinder} />);
+    const grind = screen.getByLabelText('Grind setting');
+    await user.click(screen.getByRole('button', { name: 'More grind setting' }));
+    expect(grind).toHaveValue(4.2);
+    await user.click(screen.getByRole('button', { name: 'More grind setting' }));
+    expect(grind).toHaveValue(5);
+  });
+
+  it('repeats the note from last time', () => {
+    render(<Harness advice="Brew a little longer" />);
+    expect(screen.getByText('You noted last time: Brew a little longer')).toBeInTheDocument();
   });
 
   it('compares with the last brew and nudges towards one change', async () => {

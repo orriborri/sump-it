@@ -130,7 +130,7 @@ async fn log_brew(
         bean_id: bean,
         grinder_id: Some(grinder),
         brewing_method: method,
-        grind_setting: Some(20),
+        grind_setting: Some(20.0),
         water_temp_celsius: Some(rules.water_temp_celsius.min),
         brew_time_seconds: Some(rules.brew_time_seconds.min),
         coffee_grams,
