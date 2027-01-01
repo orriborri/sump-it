@@ -154,6 +154,39 @@ describe('apiFetch', () => {
     await expect(apiFetch('/beans')).resolves.toEqual({ error: 'invalid json' });
   });
 
+  // Malformed error envelope: all these shapes must fall back to HTTP status message.
+  it.each([
+    ['null body', null],
+    ['array body', []],
+    ['error field is a number', { error: 42 }],
+    ['error field is null', { error: null }],
+    ['error field is an object', { error: {} }],
+    ['details is a string', { error: 'msg', details: 'bad' }],
+    ['details contains a non-string element', { error: 'msg', details: [42] }],
+    ['details is an object', { error: 'msg', details: {} }],
+  ])('falls back to HTTP status when error body is malformed: %s', async (_label, body) => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(body, { ok: false, status: 422, statusText: 'Unprocessable' })
+    );
+
+    const result = await apiFetch('/sessions');
+
+    expect(result).toEqual({ error: 'HTTP 422: Unprocessable', details: undefined });
+  });
+
+  it('passes through a well-formed error envelope', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        { error: 'Insufficient', details: ['available: 5g'] },
+        { ok: false, status: 422, statusText: 'Unprocessable' }
+      )
+    );
+
+    const result = await apiFetch('/sessions');
+
+    expect(result).toEqual({ error: 'Insufficient', details: ['available: 5g'] });
+  });
+
 });
 
 describe('coffeeBrewerClient.beans', () => {

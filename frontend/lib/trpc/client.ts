@@ -16,7 +16,6 @@ import type {
   CreateBrewingSessionRequest,
   CreateCoffeeBeanRequest,
   CreateGrinderRequest,
-  ErrorResponse,
   Grinder,
   MethodRecipe,
   PaginatedResponse,
@@ -55,6 +54,10 @@ export interface SessionListParams extends ListParams {
   inProgress?: boolean;
   /** Free-text search across bean name, origin, grinder brand, tasting notes. */
   q?: string;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function buildQuery(params?: Record<string, string | number | boolean | undefined>): string {
@@ -96,12 +99,22 @@ export async function apiFetch<T>(
     });
 
     if (!response.ok) {
-      const errorData = (await response
-        .json()
-        .catch(() => ({}))) as Partial<ErrorResponse>;
+      const rawBody = await response.json().catch(() => null);
+      if (
+        isPlainObject(rawBody) &&
+        typeof rawBody['error'] === 'string' &&
+        (rawBody['details'] === undefined ||
+          (Array.isArray(rawBody['details']) &&
+            rawBody['details'].every((d) => typeof d === 'string')))
+      ) {
+        return {
+          error: rawBody['error'],
+          details: rawBody['details'] as string[] | undefined,
+        };
+      }
       return {
-        error: errorData.error ?? `HTTP ${response.status}: ${response.statusText}`,
-        details: errorData.details ?? undefined,
+        error: `HTTP ${response.status}: ${response.statusText}`,
+        details: undefined,
       };
     }
 
