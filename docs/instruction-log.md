@@ -240,6 +240,13 @@ automated requests and are not used.
 **Changes:** `backend/src/pagination.rs` — fields privatised, `offset()` and `limit()` accessors added, page calculation cast to i64 to prevent overflow; five API/service files updated to use accessors.
 **Verification:** `CARGO_HOME=/tmp/cargo-home cargo test --lib` — all 92 tests pass including `maximum_offset_with_minimum_limit_does_not_overflow`.
 
+## 2026-11-xx — #218 ci: enforce cargo fmt --check in contract job
+
+**Source:** GitHub issue #218.
+**Request:** Add `cargo fmt --check` to the CI contract job so formatting regressions are caught automatically. The backend already passes on main.
+**Changes:** `.github/workflows/contract.yml` — added `components: rustfmt` to stable toolchain install; added `Backend formatting` step running `cargo fmt --check` in the `contract` job.
+**Verification:** `CARGO_HOME=/tmp/cargo-home cargo fmt --check` exits 0 in `backend/`. No product code changes.
+
 ## 2026-11-xx — #219 fix(frontend): validate error envelope shape at the REST client boundary
 
 **Source:** GitHub issue #219.
