@@ -40,8 +40,8 @@ impl<'a> BeanService<'a> {
         // normalized values, so this call is idempotent; keeping it means the
         // SQL window stays correct even if the service is called with raw values.
         let pagination = crate::pagination::Pagination::from_page(page, limit);
-        let limit = pagination.limit;
-        let offset = pagination.offset;
+        let limit = pagination.limit();
+        let offset = pagination.offset();
 
         // Get total count
         let total: i64 =

@@ -246,8 +246,8 @@ impl ListParams {
             brewed_from: self.brewed_from,
             brewed_before: self.brewed_before,
             in_progress: self.in_progress,
-            limit: Some(pagination.limit),
-            offset: Some(pagination.offset),
+            limit: Some(pagination.limit()),
+            offset: Some(pagination.offset()),
         }
     }
 }
