@@ -232,3 +232,28 @@ usually shows only a best-before date. Without one, no freshness is shown.
 first, then UPCitemdb. Neither can be called from a browser, so the backend asks
 them; they fill in what Open Food Facts leaves out. K-Ruoka and S-kaupat refuse
 automated requests and are not used.
+
+## 2026-12-28 — Prevent integer overflow in Pagination::from_offset; make fields private
+
+**Source:** Task to implement open PR #196 (branch: agent/issue-167).
+
+**Request:** Fix integer overflow in `Pagination::from_offset`: when offset is
+close to `i32::MAX` and limit is 1, the arithmetic `offset / limit + 1` for the
+page label wraps and produces an incorrect result. Also make the struct fields
+private to enforce the accessor API.
+
+**Decision:** Use `saturating_add(1)` instead of `+ 1` when computing the page
+label from `offset / limit`, so the label saturates at `i32::MAX` instead of
+overflowing. Restructure `from_offset` as a match on the offset argument:
+when offset is `Some`, normalize with `normalize_limit`/`normalize_offset` and
+compute the page with `saturating_add`; when offset is `None`, delegate to
+`Self::from_page`. Make the three struct fields (`page`, `limit`, `offset`)
+private and add a public `offset()` accessor alongside the existing `page()` and
+`page_size()` accessors. Fix all direct field accesses in `api/beans.rs`,
+`api/grinders.rs`, `api/sessions.rs`, `services/beans.rs`,
+`services/grinders.rs`, and the inline unit tests.
+
+**Implementation:** `backend/src/pagination.rs`: struct fields made private,
+`offset()` method added, `from_offset` rewritten with `saturating_add`, new
+`maximum_offset_with_minimum_limit_does_not_overflow` test added. All 92 backend
+unit tests pass.

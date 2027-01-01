@@ -47,11 +47,11 @@ pub fn normalize_offset(offset: Option<i32>) -> i32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pagination {
     /// 1-based page number (always `>= 1`).
-    pub page: i32,
+    page: i32,
     /// Page size, clamped to `[1, MAX_LIMIT]`.
-    pub limit: i32,
+    limit: i32,
     /// Row offset, floored to `>= 0`.
-    pub offset: i32,
+    offset: i32,
 }
 
 impl Pagination {
@@ -82,22 +82,20 @@ impl Pagination {
     /// derived from the resolved offset/limit so the metadata is internally
     /// consistent regardless of which input style the client used.
     pub fn from_offset(limit: Option<i32>, offset: Option<i32>, page: Option<i32>) -> Self {
-        let limit = normalize_limit(limit);
-        let offset = match (offset, page) {
-            (Some(offset), _) => offset.max(0),
-            (None, Some(page)) => {
-                let max_page =
-                    (i64::from(i32::MAX) / i64::from(limit) + 1).min(i64::from(i32::MAX)) as i32;
-                let page = page.clamp(1, max_page);
-                (page - 1) * limit
+        match offset {
+            Some(offset) => {
+                let limit = normalize_limit(limit);
+                let offset = normalize_offset(Some(offset));
+                // The final i32 offset at limit=1 corresponds to page 2^31.
+                // Keep the exact SQL offset and saturate only the page label.
+                let page = (offset / limit).saturating_add(1);
+                Self {
+                    page,
+                    limit,
+                    offset,
+                }
             }
-            (None, None) => 0,
-        };
-        let page = offset / limit + 1;
-        Self {
-            page,
-            limit,
-            offset,
+            None => Self::from_page(page, limit),
         }
     }
 
@@ -109,6 +107,11 @@ impl Pagination {
     /// Normalized 1-based page number for the response.
     pub fn page(&self) -> i32 {
         self.page
+    }
+
+    /// Normalized row offset for the SQL query.
+    pub fn offset(&self) -> i32 {
+        self.offset
     }
 
     /// Whether more rows exist beyond the current window, given the total match
@@ -149,22 +152,25 @@ mod tests {
     #[test]
     fn from_page_defaults() {
         let p = Pagination::from_page(None, None);
-        assert_eq!(p.page, 1);
-        assert_eq!(p.limit, DEFAULT_LIMIT);
-        assert_eq!(p.offset, 0);
+        assert_eq!(p.page(), 1);
+        assert_eq!(p.page_size(), DEFAULT_LIMIT);
+        assert_eq!(p.offset(), 0);
     }
 
     #[test]
     fn from_page_clamps_limit() {
         // limit=0 and negative clamp up to 1.
-        assert_eq!(Pagination::from_page(Some(1), Some(0)).limit, 1);
-        assert_eq!(Pagination::from_page(Some(1), Some(-5)).limit, 1);
+        assert_eq!(Pagination::from_page(Some(1), Some(0)).page_size(), 1);
+        assert_eq!(Pagination::from_page(Some(1), Some(-5)).page_size(), 1);
         // >MAX clamps down.
-        assert_eq!(Pagination::from_page(Some(1), Some(1000)).limit, MAX_LIMIT);
-        // Boundaries kept.
-        assert_eq!(Pagination::from_page(Some(1), Some(1)).limit, 1);
         assert_eq!(
-            Pagination::from_page(Some(1), Some(MAX_LIMIT)).limit,
+            Pagination::from_page(Some(1), Some(1000)).page_size(),
+            MAX_LIMIT
+        );
+        // Boundaries kept.
+        assert_eq!(Pagination::from_page(Some(1), Some(1)).page_size(), 1);
+        assert_eq!(
+            Pagination::from_page(Some(1), Some(MAX_LIMIT)).page_size(),
             MAX_LIMIT
         );
     }
@@ -172,65 +178,65 @@ mod tests {
     #[test]
     fn from_page_floors_page_and_derives_offset() {
         // page None/0/negative floor to 1 => offset 0.
-        assert_eq!(Pagination::from_page(None, Some(10)).page, 1);
-        assert_eq!(Pagination::from_page(Some(0), Some(10)).page, 1);
-        assert_eq!(Pagination::from_page(Some(-3), Some(10)).page, 1);
-        assert_eq!(Pagination::from_page(Some(0), Some(10)).offset, 0);
+        assert_eq!(Pagination::from_page(None, Some(10)).page(), 1);
+        assert_eq!(Pagination::from_page(Some(0), Some(10)).page(), 1);
+        assert_eq!(Pagination::from_page(Some(-3), Some(10)).page(), 1);
+        assert_eq!(Pagination::from_page(Some(0), Some(10)).offset(), 0);
         // page 3, limit 10 => offset 20.
         let p = Pagination::from_page(Some(3), Some(10));
-        assert_eq!(p.page, 3);
-        assert_eq!(p.offset, 20);
+        assert_eq!(p.page(), 3);
+        assert_eq!(p.offset(), 20);
     }
 
     #[test]
     fn page_arithmetic_never_overflows() {
         let p = Pagination::from_page(Some(i32::MAX), Some(MAX_LIMIT));
-        assert!(p.offset >= 0);
-        assert_eq!(p.offset, (p.page - 1) * p.limit);
+        assert!(p.offset() >= 0);
+        assert_eq!(p.offset(), (p.page() - 1) * p.page_size());
         assert!(!p.has_more(i64::from(i32::MAX)));
 
         let p = Pagination::from_offset(Some(MAX_LIMIT), None, Some(i32::MAX));
-        assert!(p.offset >= 0);
-        assert_eq!(p.offset, (p.page - 1) * p.limit);
+        assert!(p.offset() >= 0);
+        assert_eq!(p.offset(), (p.page() - 1) * p.page_size());
     }
 
     #[test]
     fn from_offset_defaults() {
         let p = Pagination::from_offset(None, None, None);
-        assert_eq!(p.page, 1);
-        assert_eq!(p.limit, DEFAULT_LIMIT);
-        assert_eq!(p.offset, 0);
+        assert_eq!(p.page(), 1);
+        assert_eq!(p.page_size(), DEFAULT_LIMIT);
+        assert_eq!(p.offset(), 0);
     }
 
     #[test]
     fn from_offset_floors_offset_and_derives_page() {
         // Negative offset floors to 0 => page 1.
         let p = Pagination::from_offset(Some(10), Some(-1), None);
-        assert_eq!(p.offset, 0);
-        assert_eq!(p.page, 1);
+        assert_eq!(p.offset(), 0);
+        assert_eq!(p.page(), 1);
         // Positive offset preserved; page derived from offset/limit.
         let p = Pagination::from_offset(Some(10), Some(40), None);
-        assert_eq!(p.offset, 40);
-        assert_eq!(p.page, 5);
+        assert_eq!(p.offset(), 40);
+        assert_eq!(p.page(), 5);
     }
 
     #[test]
     fn from_offset_wins_over_page() {
         // offset present => page param ignored for offset, page re-derived.
         let p = Pagination::from_offset(Some(10), Some(20), Some(99));
-        assert_eq!(p.offset, 20);
-        assert_eq!(p.page, 3);
+        assert_eq!(p.offset(), 20);
+        assert_eq!(p.page(), 3);
     }
 
     #[test]
     fn from_offset_page_derived_when_no_offset() {
         // No offset, page given => offset (page-1)*limit, page floored to 1.
         let p = Pagination::from_offset(Some(10), None, Some(3));
-        assert_eq!(p.offset, 20);
-        assert_eq!(p.page, 3);
+        assert_eq!(p.offset(), 20);
+        assert_eq!(p.page(), 3);
         let p = Pagination::from_offset(Some(10), None, Some(0));
-        assert_eq!(p.offset, 0);
-        assert_eq!(p.page, 1);
+        assert_eq!(p.offset(), 0);
+        assert_eq!(p.page(), 1);
     }
 
     #[test]
@@ -258,7 +264,7 @@ mod tests {
         assert!(!p.has_more(1));
         // Last page: offset+limit == total => no more.
         let p = Pagination::from_page(Some(2), Some(10));
-        assert_eq!(p.offset, 10);
+        assert_eq!(p.offset(), 10);
         assert!(!p.has_more(20));
         assert!(p.has_more(21));
         // Zero total never has more.
@@ -269,6 +275,14 @@ mod tests {
     fn page_getter_matches_field() {
         let p = Pagination::from_page(Some(4), Some(10));
         assert_eq!(p.page(), 4);
-        assert_eq!(p.page(), p.page);
+    }
+
+    #[test]
+    fn maximum_offset_with_minimum_limit_does_not_overflow() {
+        let p = Pagination::from_offset(Some(1), Some(i32::MAX), None);
+        assert_eq!(p.offset(), i32::MAX);
+        assert_eq!(p.page(), i32::MAX);
+        assert!(!p.has_more(2_147_483_648));
+        assert!(p.has_more(2_147_483_649));
     }
 }
