@@ -93,8 +93,7 @@ impl Pagination {
             }
             (None, None) => 0,
         };
-        let page = (i64::from(offset) / i64::from(limit) + 1)
-            .min(i64::from(i32::MAX)) as i32;
+        let page = (i64::from(offset) / i64::from(limit) + 1).min(i64::from(i32::MAX)) as i32;
         Self {
             page,
             limit,
