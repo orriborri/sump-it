@@ -119,7 +119,7 @@ describe('apiFetch', () => {
   );
 
   it('falls back to an HTTP status message when the error body is not JSON', async () => {
-    // `.json()` rejects -> the `.catch(() => ({}))` yields an empty object.
+    // `.json()` rejects -> the `.catch(() => null)` yields null, which is not a valid object.
     fetchMock.mockResolvedValueOnce({
       ok: false,
       status: 404,
