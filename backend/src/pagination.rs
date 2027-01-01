@@ -271,4 +271,12 @@ mod tests {
         assert_eq!(p.page(), 4);
         assert_eq!(p.page(), p.page);
     }
+
+    #[test]
+    fn from_offset_large_offset_does_not_overflow() {
+        // Previously: offset / limit + 1 would overflow when offset == i32::MAX
+        let p = Pagination::from_offset(Some(1), Some(i32::MAX), None);
+        assert!(p.offset >= 0);
+        assert!(p.page >= 1);
+    }
 }
