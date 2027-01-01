@@ -384,6 +384,7 @@ describe('apiFetch – malformed error envelope fallback', () => {
     // null details: the old cast would pass null through as `details: null`, but
     // since details should be string[] | undefined, treat null as absence.
     expect(result.error).toBe('Not found');
+    expect(result.details).toBeUndefined();
   });
 });
 
