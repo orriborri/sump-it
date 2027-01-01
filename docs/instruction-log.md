@@ -232,3 +232,67 @@ usually shows only a best-before date. Without one, no freshness is shown.
 first, then UPCitemdb. Neither can be called from a browser, so the backend asks
 them; they fill in what Open Food Facts leaves out. K-Ruoka and S-kaupat refuse
 automated requests and are not used.
+
+## 2026-12-27 — Enforce Rust formatting in CI
+
+**Source:** [Issue #218](https://github.com/orriborri/sump-it/issues/218).
+
+**Request:** Add `cargo fmt --check` to CI so that unformatted Rust code is
+caught automatically, not just by convention.
+
+**Decision:** Add a `Check Rust formatting` step to the `contract` job in
+`.github/workflows/contract.yml`, immediately after the stable Rust toolchain
+is installed and before the cargo cache step. The backend already passes the
+check on `main`; the new step enforces it for all future commits and pull
+requests.
+
+**Implementation:** Added the step to `.github/workflows/contract.yml`.
+
+## 2026-12-27 — Validate error envelope shape at REST client boundary
+
+**Source:** [Issue #219](https://github.com/orriborri/sump-it/issues/219).
+
+**Request:** Replace the unsafe `as Partial<ErrorResponse>` cast in `apiFetch`
+with explicit runtime narrowing. Malformed error bodies (null, arrays,
+non-string `error` fields, non-string-array `details`) must fall back to the
+HTTP status message instead of silently passing through.
+
+**Decision:** Add a runtime narrowing check after parsing the error response
+body. The check verifies: the value is a non-null plain object (not an array),
+`body.error` is a string (otherwise fall back to the HTTP status message), and
+`body.details` is null, undefined, or an array of strings (otherwise omit
+details). Remove the now-unused `ErrorResponse` import from the client.
+
+**Implementation:**
+- `frontend/lib/trpc/client.ts`: replaced `as Partial<ErrorResponse>` with
+  inline runtime narrowing; removed the `ErrorResponse` import.
+- `frontend/lib/trpc/client.test.ts`: added four tests covering the malformed
+  cases (null body, array body, non-string error field, non-array details).
+
+## 2026-12-27 — Fix integer overflow in Pagination::from_offset; make fields private
+
+**Source:** [Issue #220](https://github.com/orriborri/sump-it/issues/220).
+
+**Request:** Fix an integer overflow in `Pagination::from_offset`: the line
+`let page = offset / limit + 1` panics in debug builds (and wraps silently in
+release) when `offset == i32::MAX`. Also make the `Pagination` struct fields
+private so callers cannot bypass the normalized accessors.
+
+**Decision:** Widen to `i64` before the division to prevent overflow, then
+saturate back to `i32::MAX`. Make `page`, `limit`, and `offset` fields private.
+Add `limit()` and `offset()` public accessors alongside the existing `page()`
+and `page_size()` methods. Update all call sites in the API handlers and
+services to use the accessors instead of direct field access.
+
+**Implementation (TDD, one commit per step):**
+- `backend/src/pagination.rs`: added failing test `from_offset_large_offset_does_not_overflow`,
+  then fixed the overflow with i64 widening, made fields private, added `limit()`
+  and `offset()` accessors.
+- `backend/src/api/beans.rs`, `backend/src/api/grinders.rs`: updated
+  `pagination.page` and `pagination.limit` to `pagination.page()` and
+  `pagination.limit()`.
+- `backend/src/api/sessions.rs`: updated `pagination.limit` and
+  `pagination.offset` to `pagination.limit()` and `pagination.offset()`.
+- `backend/src/services/beans.rs`, `backend/src/services/grinders.rs`: updated
+  shadow-assignments from `pagination.limit`/`pagination.offset` to
+  `pagination.limit()`/`pagination.offset()`.

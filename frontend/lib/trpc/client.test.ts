@@ -154,6 +154,51 @@ describe('apiFetch', () => {
     await expect(apiFetch('/beans')).resolves.toEqual({ error: 'invalid json' });
   });
 
+  // Runtime narrowing tests for malformed error bodies (#219)
+
+  it('falls back to HTTP status message when error body is null', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(null, { ok: false, status: 422, statusText: 'Unprocessable Entity' })
+    );
+
+    const result = await apiFetch('/sessions');
+
+    expect(result).toEqual({ error: 'HTTP 422: Unprocessable Entity', details: undefined });
+  });
+
+  it('falls back to HTTP status message when error body is an array', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(['bad'], { ok: false, status: 400, statusText: 'Bad Request' })
+    );
+
+    const result = await apiFetch('/sessions');
+
+    expect(result).toEqual({ error: 'HTTP 400: Bad Request', details: undefined });
+  });
+
+  it('falls back to HTTP status message when error field is not a string', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ error: 500 }, { ok: false, status: 500, statusText: 'Internal Server Error' })
+    );
+
+    const result = await apiFetch('/sessions');
+
+    expect(result).toEqual({ error: 'HTTP 500: Internal Server Error', details: undefined });
+  });
+
+  it('includes error but omits details when details is a plain string', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        { error: 'Validation failed', details: 'wrong type' },
+        { ok: false, status: 400, statusText: 'Bad Request' }
+      )
+    );
+
+    const result = await apiFetch('/sessions');
+
+    expect(result).toEqual({ error: 'Validation failed', details: undefined });
+  });
+
 });
 
 describe('coffeeBrewerClient.beans', () => {
