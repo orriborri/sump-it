@@ -232,3 +232,19 @@ usually shows only a best-before date. Without one, no freshness is shown.
 first, then UPCitemdb. Neither can be called from a browser, so the backend asks
 them; they fill in what Open Food Facts leaves out. K-Ruoka and S-kaupat refuse
 automated requests and are not used.
+
+## 2026-12-28 — Validate error envelope shape at the REST client boundary
+
+**Source:** Task to implement open PR #198 (branch: agent/issue-170).
+
+**Request:** Replace the unsafe `as Partial<ErrorResponse>` cast in `apiFetch`
+with runtime validation that checks the error response body is a non-null,
+non-array object; that the `error` field is a non-empty string; and that
+`details` is an array of strings. Fall back to the HTTP status message when any
+check fails.
+
+**Implementation:** Removed the `ErrorResponse` import from
+`frontend/lib/trpc/client.ts`. Replaced the unsafe cast with a guarded parse
+using `unknown` and explicit type narrowing. Added two parameterised tests in
+`frontend/lib/trpc/client.test.ts` covering malformed envelopes and valid errors
+with malformed details fields.
