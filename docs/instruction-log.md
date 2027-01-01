@@ -232,3 +232,17 @@ usually shows only a best-before date. Without one, no freshness is shown.
 first, then UPCitemdb. Neither can be called from a browser, so the backend asks
 them; they fill in what Open Food Facts leaves out. K-Ruoka and S-kaupat refuse
 automated requests and are not used.
+
+## 2027-01-01 — Clicks between grind numbers, and taste hints
+
+**Source:** User request in a coding session.
+
+**Request:** “The sumpit grinder step in put, I have setting between 1 - 11 whit
+3 steps. You can look up the oda fellow grinder. Also wold be good to have some
+hints on what to do if coffe is to sour or bitter”
+
+**Clarifications and decisions:** A Fellow Ode has 31 positions, 1 to 11 with
+three clicks per number. Each grinder has its own clicks per number, and a grind
+setting's decimal counts the clicks; see
+[ADR 0007](adr/0007-grind-decimals-count-clicks.md). The hints are offered where
+a brew is rated, and a chosen one is shown on the next brew.
