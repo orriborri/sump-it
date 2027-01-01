@@ -17,7 +17,7 @@ import {
   Alert,
   Link,
 } from '@mui/material';
-import { brewsLeft, brewsLeftLabel, parseBrewingMethod, type BrewFormData } from '@/lib/brew/recipe';
+import { brewsLeft, brewsLeftLabel, describeDial, parseBrewingMethod, type BrewFormData } from '@/lib/brew/recipe';
 import { BREWING_METHODS } from '@/lib/brewing-methods';
 import { isFresh } from '@/lib/beans/inventory';
 import type { ActiveBean, Grinder } from '@/lib/api/types';
@@ -60,7 +60,7 @@ const GrinderOptionLabel: React.FC<{ grinder: Grinder }> = ({ grinder }) => (
   <Box>
     <Typography variant="body1">{grinder.brand} {grinder.model}</Typography>
     <Typography variant="caption" color="text.secondary">
-      {grinder.grinderType} • Settings: {grinder.minSetting}-{grinder.maxSetting}
+      {grinder.grinderType} • Settings: {describeDial(grinder)}
     </Typography>
   </Box>
 );

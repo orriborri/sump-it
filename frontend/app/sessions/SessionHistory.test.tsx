@@ -215,6 +215,18 @@ describe('with nothing to show', () => {
   });
 });
 
+describe('a brew that tasted wrong', () => {
+  it('adds a hint to the note for next time and keeps the rest', async () => {
+    await open();
+    await press('Change rating');
+    await press('Too bitter');
+    await press('Grind one click coarser');
+    const suggestions = 'Grind finer\nGrind one click coarser';
+    expect(recordResult).toHaveBeenCalledWith(brew.id, expect.objectContaining({ suggestions, rating: 8.5 }));
+    expect(screen.getByRole('button', { name: 'Noted: Grind one click coarser' })).toBeDisabled();
+  });
+});
+
 describe('the grind chart', () => {
   const rated = (id: string, grindSetting: number, rating: number, grinderName = 'Comandante C40') =>
     makeSession({ id, grindSetting, rating, grinderName });

@@ -10,10 +10,12 @@ import type { Grinder, MethodRecipe } from '@/lib/api/types';
 import {
   changesSince,
   clampGrindSetting,
+  describeDial,
   liveCoffeeRatio,
   parseNumber,
   parseOptionalNumber,
   ratioChoices,
+  turnDial,
   waterFor,
   withCoffee,
   type BrewFormData,
@@ -34,6 +36,8 @@ interface BrewingParametersProps {
   selectedGrinder?: Grinder;
   /** The last brew of this bean, to compare with. */
   lastBrew?: Recipe;
+  /** What was noted to try after that brew. */
+  advice?: string | null;
 }
 
 /** Props for {@link StepperField}. */
@@ -43,6 +47,8 @@ interface StepperFieldProps {
   value: number;
   unit?: string;
   helperText?: string;
+  /** The next value up or down; one whole unit unless given. */
+  nudge?: (by: 1 | -1) => number;
   onChange: (value: number) => void;
   onBlur?: () => void;
 }
@@ -54,6 +60,7 @@ const StepperField: React.FC<StepperFieldProps> = ({
   value,
   unit,
   helperText,
+  nudge = (by) => Math.max(0, value + by),
   onChange,
   onBlur,
 }) => (
@@ -62,7 +69,7 @@ const StepperField: React.FC<StepperFieldProps> = ({
       <Button
         variant="outlined"
         aria-label={`Less ${label.toLowerCase()}`}
-        onClick={() => onChange(Math.max(0, value - 1))}
+        onClick={() => onChange(nudge(-1))}
         sx={{ minWidth: 56, minHeight: 56 }}
       >
         −
@@ -81,7 +88,7 @@ const StepperField: React.FC<StepperFieldProps> = ({
       <Button
         variant="outlined"
         aria-label={`More ${label.toLowerCase()}`}
-        onClick={() => onChange(value + 1)}
+        onClick={() => onChange(nudge(1))}
         sx={{ minWidth: 56, minHeight: 56 }}
       >
         +
@@ -104,6 +111,7 @@ export function BrewingParameters({
   limits,
   selectedGrinder,
   lastBrew,
+  advice,
 }: BrewingParametersProps) {
   const { grindSetting: grind } = formData;
   const ratio = liveCoffeeRatio(formData.coffeeGrams, formData.waterGrams);
@@ -119,6 +127,11 @@ export function BrewingParameters({
 
   return (
     <Stack spacing={3}>
+      {advice && (
+        <Alert severity="info" sx={{ whiteSpace: 'pre-line' }}>
+          You noted last time: {advice}
+        </Alert>
+      )}
       <Box>
         <StepperField
           id="coffee-input"
@@ -188,10 +201,11 @@ export function BrewingParameters({
           helperText={[
             last('grindSetting'),
             selectedGrinder &&
-              `${selectedGrinder.brand} ${selectedGrinder.model} goes from ${selectedGrinder.minSetting} to ${selectedGrinder.maxSetting}`,
+              `${selectedGrinder.brand} ${selectedGrinder.model} goes ${describeDial(selectedGrinder)}`,
           ]
             .filter(Boolean)
             .join(' · ')}
+          nudge={(by) => turnDial(grind, by, selectedGrinder)}
           onChange={(grindSetting) => updateFormData({ grindSetting })}
           // Clamped on leaving the field: clamping while typing blocks "12" on a
           // grinder that starts at 5.

@@ -71,6 +71,7 @@ fn grinder_request(brand: &str, min: i32, max: i32) -> CreateGrinderRequest {
         grinder_type: GrinderType::BurrConical,
         min_setting: min,
         max_setting: max,
+        clicks_per_number: 3,
         scale_type: Some("step".to_string()),
         description: Some("Hand grinder".to_string()),
     }
@@ -107,6 +108,7 @@ async fn create_grinder_then_get_reads_it_back() {
     assert_eq!(created.grinder_type, GrinderType::BurrConical);
     assert_eq!(created.min_setting, 0);
     assert_eq!(created.max_setting, 40);
+    assert_eq!(created.clicks_per_number, 3);
     assert_eq!(created.scale_type.as_deref(), Some("step"));
 
     let fetched = service
@@ -138,6 +140,7 @@ async fn update_grinder_edits_fields() {
     let mut edit = grinder_request("After", 2, 30);
     edit.model = "C40 MK4".to_string();
     edit.grinder_type = GrinderType::BurrFlat;
+    edit.clicks_per_number = 2;
     edit.description = Some("Upgraded".to_string());
 
     let updated = service
@@ -152,6 +155,7 @@ async fn update_grinder_edits_fields() {
     assert_eq!(updated.grinder_type, GrinderType::BurrFlat);
     assert_eq!(updated.min_setting, 2);
     assert_eq!(updated.max_setting, 30);
+    assert_eq!(updated.clicks_per_number, 2);
 
     // The change is durable: a fresh read observes the edit.
     let fetched = service

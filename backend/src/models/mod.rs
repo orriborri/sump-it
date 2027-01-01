@@ -172,6 +172,8 @@ pub struct Grinder {
     pub grinder_type: GrinderType,
     pub min_setting: i32,
     pub max_setting: i32,
+    /// Dial positions per number; the decimal of a grind setting counts them.
+    pub clicks_per_number: i32,
     pub scale_type: Option<String>, // "step" or "sliding" (from BeanIt)
     pub description: Option<String>,
     pub is_active: bool,
@@ -188,8 +190,15 @@ impl Grinder {
     }
 
     /// Validates if a grind setting is within this grinder's range (from rustyCoffy)
-    pub fn is_valid_setting(&self, setting: i32) -> bool {
-        setting >= self.min_setting && setting <= self.max_setting
+    pub fn is_valid_setting(&self, setting: f64) -> bool {
+        setting >= self.min_setting.into() && setting <= self.max_setting.into()
+    }
+
+    /// Whether the dial stops here: 4.2 is two clicks past 4, so it needs
+    /// three clicks per number.
+    pub fn has_click(&self, setting: f64) -> bool {
+        let tenths = (setting * 10.0).round();
+        (setting * 10.0 - tenths).abs() < 1e-6 && tenths % 10.0 < self.clicks_per_number.into()
     }
 
     /// Comprehensive validation
@@ -198,6 +207,11 @@ impl Grinder {
         validate_grinder_setting_range(self.min_setting, self.max_setting)?;
         Ok(())
     }
+}
+
+/// A dial without clicks between its numbers.
+fn one_click() -> i32 {
+    1
 }
 
 /// Request for creating a new grinder
@@ -214,6 +228,10 @@ pub struct CreateGrinderRequest {
     pub grinder_type: GrinderType,
     pub min_setting: i32,
     pub max_setting: i32,
+    // Defaulted so clients that predate this field can still save a grinder.
+    #[serde(default = "one_click")]
+    #[validate(range(min = 1, max = 10))]
+    pub clicks_per_number: i32,
     pub scale_type: Option<String>,
     pub description: Option<String>,
 }
@@ -329,7 +347,7 @@ pub struct BrewingSession {
     pub brewing_method: BrewingMethod,
 
     // Brewing parameters (from rustyCoffy)
-    pub grind_setting: Option<i32>,
+    pub grind_setting: Option<f64>,
     pub water_temp_celsius: Option<i32>,
     pub brew_time_seconds: Option<i32>,
     pub coffee_grams: f32,
@@ -421,8 +439,8 @@ pub struct CreateBrewingSessionRequest {
     // A grind setting is a physical dial position and is never negative,
     // regardless of method; the method-specific upper bound is the selected
     // grinder's `max_setting`, enforced in `recipe::validate`.
-    #[validate(range(min = 0))]
-    pub grind_setting: Option<i32>,
+    #[validate(range(min = 0.0))]
+    pub grind_setting: Option<f64>,
 
     // No global range: Espresso wants ~90 °C while Cold Brew wants ~20 °C, so
     // the accepted temperature band is per method (recipe table).
@@ -669,6 +687,7 @@ mod tests {
             grinder_type: GrinderType::BurrConical,
             min_setting: min,
             max_setting: max,
+            clicks_per_number: 1,
             scale_type: Some("step".to_string()),
             description: None,
             is_active: true,
@@ -683,7 +702,7 @@ mod tests {
             bean_id: Uuid::new_v4(),
             grinder_id: Some(Uuid::new_v4()),
             brewing_method: BrewingMethod::V60,
-            grind_setting: Some(20),
+            grind_setting: Some(20.0),
             water_temp_celsius: Some(93),
             brew_time_seconds: Some(180),
             coffee_grams: coffee,
@@ -840,11 +859,11 @@ mod tests {
     fn grinder_helpers() {
         let grinder = sample_grinder(0, 40);
         assert_eq!(grinder.full_name(), "Comandante C40");
-        assert!(grinder.is_valid_setting(20));
-        assert!(grinder.is_valid_setting(0));
-        assert!(grinder.is_valid_setting(40));
-        assert!(!grinder.is_valid_setting(-1));
-        assert!(!grinder.is_valid_setting(41));
+        assert!(grinder.is_valid_setting(20.0));
+        assert!(grinder.is_valid_setting(0.0));
+        assert!(grinder.is_valid_setting(40.0));
+        assert!(!grinder.is_valid_setting(-1.0));
+        assert!(!grinder.is_valid_setting(41.0));
     }
 
     #[test]
@@ -959,7 +978,7 @@ mod tests {
             bean_id: Uuid::new_v4(),
             grinder_id: Some(Uuid::new_v4()),
             brewing_method: BrewingMethod::Espresso,
-            grind_setting: Some(12),
+            grind_setting: Some(12.0),
             water_temp_celsius: Some(93),
             brew_time_seconds: Some(30),
             coffee_grams: 18.0,
@@ -984,7 +1003,7 @@ mod tests {
         assert_eq!(params.bean_id, request.bean_id);
         assert_eq!(params.grinder_id, request.grinder_id);
         assert_eq!(params.brewing_method, BrewingMethod::Espresso);
-        assert_eq!(params.grind_setting, Some(12));
+        assert_eq!(params.grind_setting, Some(12.0));
         assert_eq!(params.coffee_grams, 18.0);
         assert_eq!(params.water_grams, 36.0);
         assert_eq!(params.water_temp_celsius, Some(93));

@@ -116,7 +116,7 @@ fn pour_over_request(
         bean_id,
         grinder_id: Some(grinder_id),
         brewing_method: BrewingMethod::V60,
-        grind_setting: Some(grind_setting),
+        grind_setting: Some(grind_setting.into()),
         water_temp_celsius: Some(93),
         brew_time_seconds: Some(180),
         coffee_grams: 20.0,

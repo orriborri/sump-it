@@ -58,6 +58,7 @@ export function makeGrinder(overrides: Partial<Grinder> = {}): Grinder {
     grinderType: 'Manual',
     minSetting: 0,
     maxSetting: 40,
+    clicksPerNumber: 1,
     scaleType: null,
     description: null,
     isActive: true,

@@ -35,9 +35,9 @@ export function GrindChart({ sessions }: { sessions: SessionListItem[] }) {
   }
 
   const grinds = [...new Set(series.points.map(({ grind }) => grind))].sort((a, b) => a - b);
-  const low = grinds[0] - 1;
-  const high = grinds[grinds.length - 1] + 1;
-  const x = (grind: number) => LEFT + PAD + ((grind - low) / (high - low)) * (WIDTH - LEFT - 2 * PAD);
+  // Evenly spaced: 4.1 and 4.2 are clicks, not tenths, and would overlap to scale.
+  const x = (grind: number) =>
+    LEFT + PAD + ((grinds.indexOf(grind) + 1) / (grinds.length + 1)) * (WIDTH - LEFT - 2 * PAD);
   const y = (rating: number) => PAD + ((10 - rating) / 9) * (HEIGHT - BOTTOM - 2 * PAD);
   const { best } = series;
 

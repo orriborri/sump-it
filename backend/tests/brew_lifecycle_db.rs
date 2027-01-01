@@ -231,13 +231,13 @@ async fn active_beans_carry_their_own_latest_brew() {
     create_bean(&pool, "C New bag", None).await;
     start(&pool, v60(&konga, &grinder)).await;
     let mut latest = v60(&konga, &grinder);
-    latest["grindSetting"] = json!(26);
+    latest["grindSetting"] = json!(26.0);
     start(&pool, latest).await;
     start(&pool, v60(&huila, &grinder)).await;
 
     let beans = get(&pool, "/beans/active").await;
     assert_eq!(beans[0]["name"], "A Konga");
-    assert_eq!(beans[0]["lastBrew"]["grindSetting"], 26);
+    assert_eq!(beans[0]["lastBrew"]["grindSetting"], 26.0);
     assert_eq!(beans[1]["lastBrew"]["beanId"], json!(huila));
     assert!(beans[2]["lastBrew"].is_null());
 }

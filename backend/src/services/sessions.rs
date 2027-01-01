@@ -142,7 +142,7 @@ impl<'a> SessionService<'a> {
         let grinder = sqlx::query_as::<_, Grinder>(
             r#"SELECT
                    id, brand, model, grinder_type,
-                   min_setting, max_setting, scale_type, description,
+                   min_setting, max_setting, clicks_per_number, scale_type, description,
                    is_active, created_at, updated_at
                FROM grinders
                WHERE id = $1 AND is_active = true

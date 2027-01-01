@@ -17,7 +17,10 @@ import {
   liveCoffeeRatio,
   newestBrew,
   parameterIssues,
+  describeDial,
   parseBrewingMethod,
+  tasteHints,
+  turnDial,
   parseNumber,
   parseOptionalNumber,
   ratioChoices,
@@ -75,7 +78,7 @@ describe('liveCoffeeRatio', () => {
 });
 
 describe('clampGrindSetting', () => {
-  const grinder = { minSetting: 5, maxSetting: 30 };
+  const grinder = { minSetting: 5, maxSetting: 30, clicksPerNumber: 1 };
 
   it('returns the value unchanged when no grinder is selected', () => {
     expect(clampGrindSetting(999)).toBe(999);
@@ -93,6 +96,74 @@ describe('clampGrindSetting', () => {
     expect(clampGrindSetting(18, grinder)).toBe(18);
     expect(clampGrindSetting(5, grinder)).toBe(5);
     expect(clampGrindSetting(30, grinder)).toBe(30);
+  });
+
+  it('moves a value between clicks onto one', () => {
+    expect(clampGrindSetting(18.4, grinder)).toBe(18);
+    expect(clampGrindSetting(4.5, ode)).toBe(4.2);
+  });
+});
+
+/** A Fellow Ode: 31 positions, 1, 1.1, 1.2, 2 ... 11. */
+const ode = { minSetting: 1, maxSetting: 11, clicksPerNumber: 3 };
+
+describe('turnDial', () => {
+  it('visits every position of the dial, up and down', () => {
+    const up = [1];
+    while (up[up.length - 1] < 11) {
+      up.push(turnDial(up[up.length - 1], 1, ode));
+    }
+    expect(up).toHaveLength(31);
+    expect(up.slice(0, 5)).toEqual([1, 1.1, 1.2, 2, 2.1]);
+    const down = [11];
+    while (down[down.length - 1] > 1) {
+      down.push(turnDial(down[down.length - 1], -1, ode));
+    }
+    expect(down.reverse()).toEqual(up);
+  });
+
+  it('stops at the ends, and at zero without a grinder', () => {
+    expect(turnDial(11, 1, ode)).toBe(11);
+    expect(turnDial(1, -1, ode)).toBe(1);
+    expect(turnDial(0, -1, { ...ode, minSetting: 0 })).toBe(0);
+    expect(turnDial(0, -1)).toBe(0);
+  });
+
+  it('is described with its clicks', () => {
+    expect(describeDial(ode)).toBe('1-11, 3 clicks per number');
+    expect(describeDial({ ...ode, clicksPerNumber: 1 })).toBe('1-11');
+  });
+});
+
+describe('tasteHints', () => {
+  const v60 = makeMethods()[0];
+
+  it('names the next setting on the grinder', () => {
+    const brew = { grindSetting: 2, waterTempCelsius: 94 };
+    expect(tasteHints('sour', brew, ode, v60)).toEqual([
+      'Grind one click finer: 2 → 1.2',
+      'Use hotter water',
+      'Brew a little longer',
+    ]);
+    expect(tasteHints('bitter', brew, ode, v60)).toEqual([
+      'Grind one click coarser: 2 → 2.1',
+      'Use cooler water',
+      'Brew a little shorter',
+    ]);
+  });
+
+  it('leaves out what cannot go further', () => {
+    expect(tasteHints('sour', { grindSetting: 1, waterTempCelsius: 100 }, ode, v60)).toEqual(['Brew a little longer']);
+    expect(tasteHints('bitter', { grindSetting: 11, waterTempCelsius: 88 }, ode, v60)).toEqual(['Brew a little shorter']);
+  });
+
+  it('works without a grinder, limits or temperature', () => {
+    expect(tasteHints('sour', { grindSetting: 4 })).toEqual([
+      'Grind one click finer',
+      'Use hotter water',
+      'Brew a little longer',
+    ]);
+    expect(tasteHints('bitter', { grindSetting: null })).toEqual(['Use cooler water', 'Brew a little shorter']);
   });
 });
 
@@ -277,6 +348,12 @@ describe('issues', () => {
       ['Grind setting', '0–40'],
       ['Water temperature', '88–100 °C'],
     ]);
+  });
+
+  it('names the nearest click for a grind between clicks', () => {
+    const grinder = makeGrinder({ minSetting: 1, maxSetting: 11, clicksPerNumber: 3 });
+    expect(found(form({ grindSetting: 4.5 }), v60, grinder)).toEqual([['Grind setting', 'between clicks, try 4.2']]);
+    expect(found(form({ grindSetting: 4.1 }), v60, grinder)).toEqual([]);
   });
 
   it('checks the ratio once both amounts are fine', () => {

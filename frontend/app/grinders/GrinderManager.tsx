@@ -31,6 +31,7 @@ import {
 
 import { coffeeBrewerClient, type ApiResponse } from '@/lib/trpc/client';
 import type { CreateGrinderRequest, Grinder } from '@/lib/api/types';
+import { describeDial } from '@/lib/brew/recipe';
 import {
   GRINDER_TYPES,
   emptyGrinderForm,
@@ -61,6 +62,7 @@ function formFromGrinder(grinder: Grinder): GrinderFormState {
     grinderType: grinder.grinderType,
     minSetting: grinder.minSetting,
     maxSetting: grinder.maxSetting,
+    clicksPerNumber: grinder.clicksPerNumber,
     scaleType: grinder.scaleType ?? '',
     description: grinder.description ?? '',
   };
@@ -155,6 +157,15 @@ const GrinderForm: React.FC<GrinderFormProps> = ({
         fullWidth
       />
       <TextField
+        label="Clicks per Number"
+        type="number"
+        value={form.clicksPerNumber}
+        onChange={(e) => updateField('clicksPerNumber', Number(e.target.value))}
+        helperText="3 for a Fellow Ode: 4, 4.1, 4.2, 5. Use 1 when the dial has no clicks between numbers."
+        inputProps={{ 'aria-label': 'Clicks per Number' }}
+        fullWidth
+      />
+      <TextField
         label="Scale Type"
         value={form.scaleType}
         onChange={(e) => updateField('scaleType', e.target.value)}
@@ -203,7 +214,7 @@ const GrinderDetails: React.FC<GrinderDetailsProps> = ({ grinder }) => (
     <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
       <Chip label={grinder.grinderType} color="primary" size="small" />
       <Chip
-        label={`Settings: ${grinder.minSetting}-${grinder.maxSetting}`}
+        label={`Settings: ${describeDial(grinder)}`}
         color="info"
         size="small"
       />

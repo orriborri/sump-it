@@ -108,7 +108,7 @@ fn espresso_request(bean: Uuid, grinder: Uuid) -> CreateBrewingSessionRequest {
         bean_id: bean,
         grinder_id: Some(grinder),
         brewing_method: BrewingMethod::Espresso,
-        grind_setting: Some(12),
+        grind_setting: Some(12.0),
         water_temp_celsius: Some(93),
         brew_time_seconds: Some(30),
         coffee_grams: 18.0,

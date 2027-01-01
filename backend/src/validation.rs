@@ -23,7 +23,7 @@ pub enum ValidationErrorType {
 
     #[error("Grind setting {setting} outside range {min}-{max} for {grinder}")]
     GrindSettingOutOfRange {
-        setting: i32,
+        setting: f64,
         min: i32,
         max: i32,
         grinder: String,
@@ -306,7 +306,7 @@ mod tests {
                 max: RATING_MAX,
             },
             ValidationErrorType::GrindSettingOutOfRange {
-                setting: 99,
+                setting: 99.0,
                 min: 0,
                 max: 40,
                 grinder: "C40".to_string(),

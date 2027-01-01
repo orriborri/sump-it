@@ -62,7 +62,7 @@ impl<'a> GrinderService<'a> {
             r#"
             SELECT
                 id, brand, model, grinder_type,
-                min_setting, max_setting, scale_type, description,
+                min_setting, max_setting, clicks_per_number, scale_type, description,
                 is_active, created_at, updated_at
             FROM grinders
             WHERE is_active = true
@@ -94,12 +94,12 @@ impl<'a> GrinderService<'a> {
             r#"
             INSERT INTO grinders (
                 id, brand, model, grinder_type, min_setting, max_setting,
-                scale_type, description, created_at, updated_at
+                scale_type, description, created_at, updated_at, clicks_per_number
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             RETURNING
                 id, brand, model, grinder_type,
-                min_setting, max_setting, scale_type, description,
+                min_setting, max_setting, clicks_per_number, scale_type, description,
                 is_active, created_at, updated_at
             "#,
         )
@@ -113,6 +113,7 @@ impl<'a> GrinderService<'a> {
         .bind(request.description)
         .bind(now)
         .bind(now)
+        .bind(request.clicks_per_number)
         .fetch_one(self.pool)
         .await
         .context("Failed to create grinder")
@@ -130,7 +131,7 @@ impl<'a> GrinderService<'a> {
             r#"
             SELECT
                 id, brand, model, grinder_type,
-                min_setting, max_setting, scale_type, description,
+                min_setting, max_setting, clicks_per_number, scale_type, description,
                 is_active, created_at, updated_at
             FROM grinders
             WHERE id = $1 AND is_active = true
@@ -168,11 +169,12 @@ impl<'a> GrinderService<'a> {
                 max_setting = $6,
                 scale_type = $7,
                 description = $8,
-                updated_at = $9
+                updated_at = $9,
+                clicks_per_number = $10
             WHERE id = $1 AND is_active = true
             RETURNING
                 id, brand, model, grinder_type,
-                min_setting, max_setting, scale_type, description,
+                min_setting, max_setting, clicks_per_number, scale_type, description,
                 is_active, created_at, updated_at
             "#,
         )
@@ -185,6 +187,7 @@ impl<'a> GrinderService<'a> {
         .bind(request.scale_type)
         .bind(request.description)
         .bind(now)
+        .bind(request.clicks_per_number)
         .fetch_optional(self.pool)
         .await
         .context("Failed to update grinder")
@@ -237,6 +240,7 @@ mod tests {
             grinder_type: GrinderType::BurrConical,
             min_setting: 0,
             max_setting: 40,
+            clicks_per_number: 1,
             scale_type: None,
             description: None,
         }
