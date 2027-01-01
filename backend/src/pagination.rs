@@ -47,11 +47,11 @@ pub fn normalize_offset(offset: Option<i32>) -> i32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pagination {
     /// 1-based page number (always `>= 1`).
-    pub page: i32,
+    page: i32,
     /// Page size, clamped to `[1, MAX_LIMIT]`.
-    pub limit: i32,
+    limit: i32,
     /// Row offset, floored to `>= 0`.
-    pub offset: i32,
+    offset: i32,
 }
 
 impl Pagination {
@@ -93,7 +93,7 @@ impl Pagination {
             }
             (None, None) => 0,
         };
-        let page = offset / limit + 1;
+        let page = (i64::from(offset) / i64::from(limit) + 1).min(i64::from(i32::MAX)) as i32;
         Self {
             page,
             limit,
@@ -109,6 +109,17 @@ impl Pagination {
     /// Normalized 1-based page number for the response.
     pub fn page(&self) -> i32 {
         self.page
+    }
+
+    /// Normalized page size (same as [`page_size`](Self::page_size)), for use
+    /// in SQL `LIMIT` binds.
+    pub fn limit(&self) -> i32 {
+        self.limit
+    }
+
+    /// Normalized row offset for SQL `OFFSET` binds. Always `>= 0`.
+    pub fn offset(&self) -> i32 {
+        self.offset
     }
 
     /// Whether more rows exist beyond the current window, given the total match
@@ -276,7 +287,7 @@ mod tests {
     fn from_offset_large_offset_does_not_overflow() {
         // Previously: offset / limit + 1 would overflow when offset == i32::MAX
         let p = Pagination::from_offset(Some(1), Some(i32::MAX), None);
-        assert!(p.offset >= 0);
-        assert!(p.page >= 1);
+        assert!(p.offset() >= 0);
+        assert!(p.page() >= 1);
     }
 }

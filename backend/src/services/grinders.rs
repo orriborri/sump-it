@@ -49,8 +49,8 @@ impl<'a> GrinderService<'a> {
         // normalized values, so this call is idempotent; keeping it means the
         // SQL window stays correct even if the service is called with raw values.
         let pagination = crate::pagination::Pagination::from_page(page, limit);
-        let limit = pagination.limit;
-        let offset = pagination.offset;
+        let limit = pagination.limit();
+        let offset = pagination.offset();
 
         let total: i64 =
             sqlx::query_scalar(r#"SELECT COUNT(*) FROM grinders WHERE is_active = true"#)

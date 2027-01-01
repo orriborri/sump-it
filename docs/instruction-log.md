@@ -268,3 +268,31 @@ details). Remove the now-unused `ErrorResponse` import from the client.
   inline runtime narrowing; removed the `ErrorResponse` import.
 - `frontend/lib/trpc/client.test.ts`: added four tests covering the malformed
   cases (null body, array body, non-string error field, non-array details).
+
+## 2026-12-27 — Fix integer overflow in Pagination::from_offset; make fields private
+
+**Source:** [Issue #220](https://github.com/orriborri/sump-it/issues/220).
+
+**Request:** Fix an integer overflow in `Pagination::from_offset`: the line
+`let page = offset / limit + 1` panics in debug builds (and wraps silently in
+release) when `offset == i32::MAX`. Also make the `Pagination` struct fields
+private so callers cannot bypass the normalized accessors.
+
+**Decision:** Widen to `i64` before the division to prevent overflow, then
+saturate back to `i32::MAX`. Make `page`, `limit`, and `offset` fields private.
+Add `limit()` and `offset()` public accessors alongside the existing `page()`
+and `page_size()` methods. Update all call sites in the API handlers and
+services to use the accessors instead of direct field access.
+
+**Implementation (TDD, one commit per step):**
+- `backend/src/pagination.rs`: added failing test `from_offset_large_offset_does_not_overflow`,
+  then fixed the overflow with i64 widening, made fields private, added `limit()`
+  and `offset()` accessors.
+- `backend/src/api/beans.rs`, `backend/src/api/grinders.rs`: updated
+  `pagination.page` and `pagination.limit` to `pagination.page()` and
+  `pagination.limit()`.
+- `backend/src/api/sessions.rs`: updated `pagination.limit` and
+  `pagination.offset` to `pagination.limit()` and `pagination.offset()`.
+- `backend/src/services/beans.rs`, `backend/src/services/grinders.rs`: updated
+  shadow-assignments from `pagination.limit`/`pagination.offset` to
+  `pagination.limit()`/`pagination.offset()`.
